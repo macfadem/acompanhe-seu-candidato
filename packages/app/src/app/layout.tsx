@@ -1,4 +1,5 @@
-import '@fontsource-variable/atkinson-hyperlegible-next';
+// Archivo com os eixos de peso e de largura (a largura 125% é a dos títulos).
+import '@fontsource-variable/archivo/wdth.css';
 import './globals.css';
 import './aplicativo.css';
 import type { Metadata, Viewport } from 'next';
@@ -16,12 +17,23 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#f5f6f8' },
-    { media: '(prefers-color-scheme: dark)', color: '#12151b' },
+    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
+    { media: '(prefers-color-scheme: dark)', color: '#1b1a23' },
   ],
 };
 
 const REPOSITORIO = 'https://github.com/macfadem/acompanhe-seu-candidato';
+
+/** As duas cúpulas do Congresso Nacional: Senado (para baixo) e Câmara (para cima). Decorativo. */
+function Cupulas() {
+  return (
+    <svg viewBox="0 0 52 24" aria-hidden="true" focusable="false">
+      <path d="M3 17.5a10 10 0 0 1 20 0z" fill="currentColor" />
+      <path d="M27 9.5h22a11 11 0 0 1-22 0z" fill="currentColor" />
+      <path d="M1 21h50" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { origem } = fonteDeDados();
@@ -34,7 +46,8 @@ export default function Layout({ children }: { children: ReactNode }) {
         <header className="topo">
           <div className="faixa">
             <Link href="/" className="marca">
-              Acompanhe Seu Candidato
+              <Cupulas />
+              <span>Acompanhe Seu Candidato</span>
             </Link>
             <Abas />
           </div>

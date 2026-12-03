@@ -1,42 +1,52 @@
 /*
- * Tinta sobre papel. A única cor própria é a do carimbo (violeta de tinta de carimbo),
- * reservada para o registro de voto e igual para todos. Nada de cores de partido.
+ * Carimbo de cartório sobre o concreto de Brasília. O papel é cinza-concreto e a tinta é a do
+ * carimbo violeta, a cor da burocracia brasileira: reservada para o registro oficial e para onde
+ * se está, igual para todos. Nada de verde, amarelo, vermelho ou azul de partido.
+ *
+ * Uma família só, a Archivo (Omnibus-Type, Buenos Aires), em duas larguras: expandida e pesada
+ * nos títulos, números e siglas; normal no texto corrido.
  */
 :root {
   color-scheme: light dark;
 
-  --papel: #f5f6f8;
+  --papel: #efefec;
   --folha: #ffffff;
-  --tinta: #1c2433;
-  --apagado: #576071;
-  --linha: #d8dce3;
-  --carimbo: #5b3fa6;
-  --carimbo-fundo: #f1edfa;
+  --concreto: #dedcd6;
+  --tinta: #1d1a33;
+  --apagado: #555267;
+  --linha: #d3d1da;
+  --carimbo: #4b2aa3;
+  --carimbo-fundo: #efeafc;
 
-  --texto-p: 0.9rem;
-  --texto-m: 1.2rem;
-  --texto-g: 1.6rem;
-  --texto-gg: clamp(2rem, 1.4rem + 3vw, 2.9rem);
+  --fonte: 'Archivo Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --larga: 125%;
+
+  --texto-p: 0.875rem;
+  --texto-m: 1.25rem;
+  --texto-g: 1.75rem;
+  --texto-gg: clamp(2.25rem, 1.2rem + 4.2vw, 4rem);
 
   --espaco-1: 0.25rem;
   --espaco-2: 0.5rem;
   --espaco-3: 0.75rem;
   --espaco-4: 1.25rem;
   --espaco-5: 2rem;
-  --espaco-6: 3rem;
+  --espaco-6: 3.5rem;
 
-  --largura: 46rem;
+  --largura: 64rem;
+  --medida: 65ch;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --papel: #12151b;
-    --folha: #191d25;
-    --tinta: #e6e9ef;
-    --apagado: #a3aab7;
-    --linha: #2c323d;
-    --carimbo: #b9a7f5;
-    --carimbo-fundo: #231d3a;
+    --papel: #121118;
+    --folha: #1b1a23;
+    --concreto: #26252e;
+    --tinta: #ecebf3;
+    --apagado: #aaa7bb;
+    --linha: #353341;
+    --carimbo: #b9a6ff;
+    --carimbo-fundo: #251e3f;
   }
 }
 
@@ -55,16 +65,19 @@ body {
   margin: 0;
   background: var(--papel);
   color: var(--tinta);
-  /* Atkinson Hyperlegible: desenhada para leitura por pessoas com baixa visão. */
-  font-family: 'Atkinson Hyperlegible Next Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--fonte);
   font-size: 1.0625rem;
   line-height: 1.55;
+  font-kerning: normal;
 }
 
 h1,
 h2,
 h3 {
-  line-height: 1.2;
+  font-stretch: var(--larga);
+  font-weight: 760;
+  line-height: 1.12;
+  letter-spacing: -0.01em;
   text-wrap: balance;
 }
 
@@ -135,18 +148,33 @@ code {
 }
 
 .marca {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-stretch: var(--larga);
   font-weight: 800;
+  font-size: 1.05rem;
   letter-spacing: -0.01em;
+  line-height: 1.1;
   text-decoration: none;
 }
 
-.marca:hover {
+/* As duas cúpulas do Congresso: a do Senado, para baixo, e a da Câmara, para cima. */
+.marca svg {
+  flex: none;
+  width: 2.6rem;
+  height: auto;
+  color: var(--carimbo);
+}
+
+.marca:hover span {
   text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 
 .aviso-exemplo {
-  background: var(--folha);
-  border-bottom: 1px dashed var(--apagado);
+  background: var(--carimbo-fundo);
+  border-bottom: 1px dashed var(--carimbo);
 }
 
 .aviso-exemplo p {
@@ -184,9 +212,11 @@ code {
 /* Início ------------------------------------------------------------------ */
 
 .abertura h1 {
-  margin: 0 0 var(--espaco-3);
-  max-width: 18ch;
+  margin: 0 0 var(--espaco-4);
+  max-width: 16ch;
   font-size: var(--texto-gg);
+  font-weight: 820;
+  line-height: 1.02;
   letter-spacing: -0.02em;
 }
 
