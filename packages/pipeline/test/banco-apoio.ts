@@ -9,7 +9,11 @@ import { fixture, RAIZ_REPO } from './apoio.js';
 
 export const PASTA_MIGRACOES = path.join(RAIZ_REPO, 'supabase', 'migrations');
 
-/** Papéis e privilégios padrão de um projeto Supabase (o Postgres comum não os tem). */
+/**
+ * Papéis de um projeto Supabase (o Postgres comum não os tem) e o padrão dele desde 30/05/2026:
+ * tabela nova no schema public NÃO recebe privilégio nenhum de anon, authenticated e service_role.
+ * Para a Data API ler, cada migração precisa dar o seu GRANT — e os testes conferem isso.
+ */
 export const PAPEIS_SUPABASE = `
   do $$ begin
     if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon nologin; end if;
@@ -17,7 +21,6 @@ export const PAPEIS_SUPABASE = `
     if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role nologin bypassrls; end if;
   end $$;
   grant usage on schema public to anon, authenticated, service_role;
-  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
 `;
 
 /** PGlite sem migrações, só com os papéis do Supabase. */
@@ -41,7 +44,7 @@ export function conexaoPglite(db: PGlite): ConexaoSql {
   };
 }
 
-/** Postgres em memória (PGlite) com os papéis e privilégios padrão do Supabase e todas as migrações. */
+/** Postgres em memória (PGlite) com os papéis do Supabase (sem privilégios automáticos) e todas as migrações. */
 export async function bancoEmMemoria(): Promise<PGlite> {
   const db = await bancoSoComPapeis();
   for (const arquivo of readdirSync(PASTA_MIGRACOES).filter((f) => f.endsWith('.sql')).sort()) {
