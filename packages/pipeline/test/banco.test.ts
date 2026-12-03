@@ -5,7 +5,7 @@ import { normalizarRespostaSenado, RespostaVotacoesSenado } from '../src/senado.
 import { CATEGORIAS_VOTO } from '../src/tipos.js';
 import { validar } from '../src/validar.js';
 import { fixture } from './apoio.js';
-import { bancoEmMemoria, contar } from './banco-apoio.js';
+import { bancoEmMemoria, bancoSoComPapeis, contar } from './banco-apoio.js';
 
 async function inserir(db: PGlite, tabela: string, linhas: ReadonlyArray<Record<string, unknown>>): Promise<void> {
   for (const linha of linhas) {
@@ -65,6 +65,37 @@ describe('esquema do banco (supabase/migrations)', () => {
       await db.exec('reset role');
     }
     expect(await contar(db, 'voto')).toBe(243);
+  });
+
+  it('toda tabela do schema public tem RLS, leitura para o anon e nenhuma escrita', async () => {
+    const { rows } = await db.query<{ tabela: string; rls: boolean; ler: boolean; escrever: boolean }>(`
+      select c.relname as tabela,
+             c.relrowsecurity as rls,
+             has_table_privilege('anon', c.oid, 'select') as ler,
+             (has_table_privilege('anon', c.oid, 'insert') or has_table_privilege('anon', c.oid, 'update')
+              or has_table_privilege('anon', c.oid, 'delete') or has_table_privilege('anon', c.oid, 'truncate')) as escrever
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind = 'r'
+      order by c.relname`);
+    expect(rows.map((r) => r.tabela)).toEqual(
+      expect.arrayContaining(['candidato_tse', 'parlamentar', 'vinculo_parlamentar', 'votacao', 'voto']),
+    );
+    // Tabela nova sem GRANT e sem política cai aqui: é o erro 42501 que o site veria no Supabase.
+    for (const t of rows) expect(t, t.tabela).toMatchObject({ rls: true, ler: true, escrever: false });
+  });
+
+  it('padrão novo do Supabase: tabela criada sem GRANT não é legível pelo anon', async () => {
+    const vazio = await bancoSoComPapeis();
+    try {
+      await vazio.exec(`
+        create table public.sem_grant (id int);
+        alter table public.sem_grant enable row level security;
+        create policy leitura on public.sem_grant for select to anon using (true);
+        set role anon;`);
+      await expect(vazio.query('select * from public.sem_grant')).rejects.toThrow(/permission denied/);
+    } finally {
+      await vazio.close();
+    }
   });
 
   it('o banco aceita exatamente as categorias de voto do código', async () => {

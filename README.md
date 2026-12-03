@@ -175,19 +175,20 @@ No GitHub Actions, a página de cada execução mostra um resumo com a tabela de
 O Supabase é um Postgres gerenciado com API, armazenamento de arquivos e funções. Aqui ele guarda **só dados públicos**: os jobs gravam; o site lê.
 
 - `supabase/migrations/` cria `parlamentar`, `votacao`, `voto`, `candidato_tse` e `vinculo_parlamentar`. Leitura pública; escrita só pelos jobs. Os testes confirmam que um visitante anônimo lê, mas não escreve.
+- Desde 30/05/2026, o Supabase não dá mais acesso automático às tabelas novas do schema `public`: sem `GRANT`, a API responde `42501` mesmo com RLS e política de leitura. A migração `20261203130000_leitura_publica_data_api.sql` dá `select` ao `anon` e ao `authenticated`. **Tabela nova → `GRANT` e política de leitura na mesma migração**; os testes rodam num Postgres sem privilégios automáticos e conferem todas as tabelas do schema `public`.
 - `npm run migrar` aplica as migrações pendentes, cada uma na sua transação, e registra em `supabase_migrations.schema_migrations` (a mesma tabela da CLI do Supabase).
 - `npm run gravar` valida os arquivos `dados/votacoes_*.json` inteiros e só então grava, com `gravarColeta()`: uma transação por arquivo (tudo ou nada), pode repetir sem duplicar, substitui votos corrigidos pela fonte e nunca apaga votos por causa de uma falha passageira.
 - Driver: `pg` (node-postgres), uma conexão por execução.
 
 ### Como ligar (uma vez)
 
-1. **Criar o projeto:** em [supabase.com](https://supabase.com) → *New project*, região **South America (São Paulo)**. Guarde a senha do banco num gerenciador de senhas.
+1. **Criar o projeto:** em [supabase.com](https://supabase.com) → *New project*, região **South America (São Paulo)**. Guarde a senha do banco num gerenciador de senhas; de preferência só com letras e números, para não precisar codificá-la na URL. Deixe *Automatically expose new tables* como vem: o acesso de leitura vem das migrações.
 2. **Pegar a conexão:** botão **Connect** no topo do projeto → **Session pooler** (porta 5432, funciona em IPv4 — a conexão direta não serve para o GitHub Actions). Formato: `postgresql://postgres.<ref>:<senha>@<host do pooler>:5432/postgres`. Se a senha tiver caracteres especiais, use-a codificada (ex.: `@` vira `%40`).
-3. **Baixar o certificado:** *Project Settings* → *Database* → **SSL Configuration** → *Download certificate* (`prod-ca-2021.crt`). Com ele a conexão valida o servidor (equivale a `sslmode=verify-full`); sem ele, o código se recusa a conectar.
+3. **Baixar o certificado:** *Project Settings* → *Database* → **SSL Configuration** → *Download certificate* (um arquivo `.crt`, por exemplo `prod-ca-2021.crt`; o nome pode variar). Com ele a conexão valida o servidor (equivale a `sslmode=verify-full`); sem ele, o código se recusa a conectar.
 4. **Cadastrar os secrets** no GitHub: *Settings* → *Secrets and variables* → *Actions* → *New repository secret*:
    - `SUPABASE_DB_URL` = a conexão do passo 2;
    - `SUPABASE_DB_CA` = o conteúdo inteiro do arquivo `.crt` (de `-----BEGIN CERTIFICATE-----` a `-----END CERTIFICATE-----`).
-5. **Aplicar as migrações e gravar:** Actions → *Coleta de votações* → *Run workflow* (de preferência com um período, ex.: 2026-01-01 a hoje). Com os secrets cadastrados, o workflow aplica as migrações pendentes e grava. Sem eles, só gera o artefato e avisa.
+5. **Aplicar as migrações e gravar:** Actions → *Coleta de votações* → *Run workflow*. Comece curto (ex.: de 2026-11-01 até hoje) para conferir que grava; depois volte no tempo em blocos de uns quatro meses, uma rodada por vez (o workflow tem limite de 30 minutos, e duas rodadas disparadas juntas fazem o GitHub cancelar a que estava esperando). Com os secrets cadastrados, o workflow aplica as migrações pendentes e grava. Sem eles, só gera o artefato e avisa.
 
 Opcional, do seu computador (a URL e o certificado ficam só em variáveis de ambiente — nunca em arquivo do repositório):
 
