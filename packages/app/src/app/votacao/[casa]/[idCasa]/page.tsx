@@ -80,8 +80,8 @@ export default async function PaginaDaVotacao({ params }: Props) {
         <section className="secao" aria-labelledby="titulo-proposicao">
           <h2 id="titulo-proposicao">Esta proposição no plenário</h2>
           <p className="contagem">
-            {plural(daMesmaProposicao.length, 'votação', 'votações')} de {tituloDaVotacao(votacao)} na{' '}
-            {votacao.casa === 'camara' ? 'Câmara' : 'Senado'} no período coletado, da mais antiga para a mais recente.
+            {plural(daMesmaProposicao.length, 'votação', 'votações')} de {tituloDaVotacao(votacao)}{' '}
+            {votacao.casa === 'camara' ? 'na Câmara' : 'no Senado'} no período coletado, da mais antiga para a mais recente.
           </p>
           <VotacoesDaProposicao atual={votacao} votacoes={daMesmaProposicao} />
         </section>

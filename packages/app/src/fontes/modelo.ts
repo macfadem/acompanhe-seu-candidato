@@ -85,7 +85,10 @@ export interface FonteDeDados {
   listarParlamentares(): Promise<Parlamentar[]>;
   buscarParlamentar(casa: Casa, idCasa: string): Promise<Parlamentar | null>;
   votosDoParlamentar(parlamentarId: string, opcoes?: { limite?: number }): Promise<PaginaDeVotos>;
-  /** Todas as votações da casa do parlamentar, da mais antiga para a mais recente, com o registro dele. */
+  /**
+   * Todas as votações **nominais** da casa do parlamentar, da mais antiga para a mais recente, com o
+   * registro dele. As simbólicas ficam de fora: nelas a fonte não registra o voto de ninguém.
+   */
   registrosDoParlamentar(parlamentarId: string): Promise<RegistroNaVotacao[]>;
   /** Mais recentes primeiro; `deslocamento` pula as primeiras (paginação). */
   listarVotacoes(opcoes?: FiltroDeVotacoes & { limite?: number; deslocamento?: number }): Promise<PaginaDeVotacoes>;
