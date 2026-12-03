@@ -2,7 +2,7 @@
 
 Web app público e gratuito: o eleitor monta a colinha das eleições de 2026 e, depois da eleição, acompanha os deputados federais e senadores que escolheu — votações, notícias e um resumo semanal neutro, sempre com link para a fonte oficial.
 
-> **Status:** em construção. Pronto: coleta de votações nominais de plenário (Câmara e Senado, conferida com dados reais), candidatos do TSE 2026 com a situação da totalização, vínculo dos candidatos com a Câmara e o Senado, gravação no banco via `pg` (liga quando os secrets do Supabase existirem), núcleo da colinha, spike de notícias e o site com cara de aplicativo (estados, busca, crachá do parlamentar, comparar lado a lado, votações do Congresso e "entenda os cargos"). Próximo: projeto no Supabase, o site lendo o banco, a colinha no site e a fonte de notícias — veja o [roteiro até o lançamento](ROADMAP.md).
+> **Status:** em construção. Pronto: coleta de votações nominais de plenário (Câmara e Senado, conferida com dados reais), candidatos do TSE 2026 com a situação da totalização, vínculo dos candidatos com a Câmara e o Senado, gravação no banco via `pg` (liga quando os secrets do Supabase existirem), núcleo da colinha, spike de notícias e o site com cara de aplicativo (estados, busca, crachá do parlamentar, comparar lado a lado, votações do Congresso com tipo, temas, filtros e voto por partido, e "entenda os cargos"). Próximo: projeto no Supabase, o site lendo o banco, a colinha no site e a fonte de notícias — veja o [roteiro até o lançamento](ROADMAP.md).
 
 ## Princípios
 
@@ -28,17 +28,21 @@ packages/pipeline/         coleta, normalização e gravação (roda no GitHub A
   src/vinculo/             vínculo candidato do TSE ↔ parlamentar (listas oficiais, regra, gravação)
   src/vinculo-cli.ts       linha de comando: npm run vincular
   src/spike/               spike de notícias (GDELT)
+  src/classificacao.ts     tipo de cada votação (decisão, autoridade, procedimento) e temas pela ementa
   src/relatorio.ts         resumo e avisos (terminal e página da execução no GitHub)
   src/cli.ts               linha de comando da coleta
   src/github.ts            anotações e resumo da página de execução do GitHub Actions
 packages/colinha/          núcleo da colinha no navegador (nada vai ao servidor)
 packages/app/              o site (Next.js), com cara de aplicativo: barra de seções embaixo no celular
   src/app/                 páginas: início (estados e busca), UF, crachá do parlamentar, comparar,
-                           Congresso (votações recentes), votação, cargos e sobre
+                           Congresso (filtros por casa, tema, tipo e busca), votação (voto por
+                           partido e as outras votações da mesma proposição), cargos e sobre
   src/fontes/              de onde o site lê: interface única; hoje, arquivo da coleta (Supabase depois);
                            exemplo.ts gera os dados FICTÍCIOS de desenvolvimento (o site avisa no topo)
-  src/apresentacao/        rótulos neutros, formatos, busca sem acento e as contas dos registros
-  src/componentes/         barra de seções, cartões, números, grade de registros, lista de votos, legenda
+  src/apresentacao/        rótulos neutros, formatos, busca sem acento, as contas dos registros,
+                           a conta por partido e os filtros do Congresso
+  src/componentes/         barra de seções, cartões, números, grade de registros, lista de votos, legenda,
+                           etiquetas de tipo e tema, filtros, voto por partido e paginação
 supabase/migrations/       esquema do banco (Postgres/Supabase) com RLS
 .github/workflows/         CI, coleta diária e spike de notícias (manual)
 ```
@@ -80,6 +84,9 @@ npm run site:build    # build de produção (o CI também roda)
 - Mesmos rótulos e o mesmo estilo de "carimbo" para todo voto, de qualquer parlamentar (regra de neutralidade); a legenda explica cada registro.
 - Os números do crachá e da comparação são só contagens do que a fonte registra: sem nota, índice ou ranking. A grade de registros nunca separa "sim" de "não".
 - Busca e comparação funcionam sem JavaScript (formulários GET; a comparação vive no endereço, `?p=camara:123&p=senado:45`).
+- Congresso: filtros por casa, tema, tipo e busca, também por formulário GET (`/congresso?tema=saude&casa=senado&q=PL+2338`). Por padrão ficam de fora os pedidos e procedimentos (urgência, adiamento, retirada de pauta, redação final); "Tudo" mostra todos.
+- Tipo e temas vêm de `packages/pipeline/src/classificacao.ts`: regras de texto, sem IA, as mesmas para toda votação, testadas com descrições reais das duas casas. A página "Sobre" lista as regras e as palavras de cada tema.
+- Na votação, "Como cada partido votou" usa o partido de cada parlamentar **na data** e só conta registros; partidos em ordem do número de registros. Sem cor de partido.
 - O site não usa fotos de pessoas: mostra as iniciais.
 
 **Windows:** recomendamos o WSL2 (Ubuntu) — todos os comandos acima funcionam sem adaptação.
