@@ -1,0 +1,308 @@
+/**
+ * Fonte de dados do Supabase. O site só lê, pela Data API (PostgREST) e com a chave publicável
+ * (papel `anon`): quem decide o que é público é o RLS + os GRANTs das migrações. Nenhuma chave
+ * secreta (`sb_secret_…` ou JWT `service_role`) é aceita aqui, nem por engano.
+ *
+ * Como lê: parlamentares e votações (alguns milhares de linhas) ficam em memória por alguns
+ * minutos e passam pelas mesmas regras de validação, tipo e tema da fonte do arquivo
+ * (`criarFonteDaColeta`). Os votos, que são a maior tabela, vêm sob demanda: os de um
+ * parlamentar ou os de uma votação.
+ */
+import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
+import { z } from 'zod';
+import { compararMaisRecentePrimeiro, criarFonteDaColeta, lerColeta } from './coleta';
+import type { ColetaLida } from './formato';
+import type {
+  DetalheDaVotacao,
+  FonteDeDados,
+  OrigemDosDados,
+  PaginaDeVotos,
+  RegistroNaVotacao,
+  VotoComParlamentar,
+  VotoNaVotacao,
+} from './modelo';
+
+type Ambiente = Readonly<Record<string, string | undefined>>;
+
+export interface ConfiguracaoDoSupabase {
+  /** Só a origem (esquema + host), sem caminho: `https://<ref>.supabase.co`. */
+  url: string;
+  chave: string;
+}
+
+const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** O papel que um JWT legado declara (`anon`, `service_role`…); null se não for um JWT legível. */
+function papelDoJwt(chave: string): string | null {
+  const partes = chave.split('.');
+  if (partes.length !== 3) return null;
+  try {
+    const carga = JSON.parse(Buffer.from(partes[1]!, 'base64url').toString('utf8')) as { role?: unknown };
+    return typeof carga.role === 'string' ? carga.role : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lê `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY`. Nenhuma das duas → `null` (o site usa outra fonte).
+ * Só uma → erro. Chave secreta → erro. As mensagens nunca repetem a chave.
+ */
+export function configuracaoDoSupabase(ambiente: Ambiente): ConfiguracaoDoSupabase | null {
+  const url = ambiente.SUPABASE_URL?.trim() ?? '';
+  const chave = ambiente.SUPABASE_PUBLISHABLE_KEY?.trim() ?? '';
+  if (!url && !chave) return null;
+  if (!url || !chave) throw new Error('Supabase: defina SUPABASE_URL e SUPABASE_PUBLISHABLE_KEY juntas (falta uma delas).');
+
+  let origem: URL;
+  try {
+    origem = new URL(url);
+  } catch {
+    throw new Error('SUPABASE_URL não é um endereço válido (ex.: https://<projeto>.supabase.co).');
+  }
+  if (origem.protocol !== 'https:' && !(origem.protocol === 'http:' && LOCAL.has(origem.hostname))) {
+    throw new Error('SUPABASE_URL precisa ser https (http só em localhost).');
+  }
+  if (chave.startsWith('sb_secret_') || papelDoJwt(chave) === 'service_role') {
+    throw new Error(
+      'SUPABASE_PUBLISHABLE_KEY recebeu uma chave secreta (service_role / sb_secret_…). ' +
+        'O site só usa a chave publicável (sb_publishable_…); a secreta nunca sai dos jobs.',
+    );
+  }
+  return { url: origem.origin, chave };
+}
+
+// Linhas das tabelas (supabase/migrations) ---------------------------------------------------
+
+const linhaParlamentar = z.object({
+  id: z.string(),
+  casa: z.enum(['camara', 'senado']),
+  id_casa: z.string(),
+  nome: z.string(),
+  partido: z.string().nullable(),
+  uf: z.string().nullable(),
+  referencia_data: z.string(),
+});
+
+const linhaVotacao = z.object({
+  id: z.string(),
+  casa: z.enum(['camara', 'senado']),
+  id_casa: z.string(),
+  data: z.string(),
+  data_hora: z.string().nullable(),
+  orgao: z.string(),
+  descricao: z.string(),
+  resultado: z.string(),
+  secreta: z.boolean(),
+  nominal: z.boolean(),
+  proposicao_sigla: z.string().nullable(),
+  proposicao_numero: z.string().nullable(),
+  proposicao_ano: z.number().nullable(),
+  proposicao_ementa: z.string().nullable(),
+  proposicao_id_casa: z.string().nullable(),
+  proposicao_url: z.string().nullable(),
+  placar_sim: z.number().nullable(),
+  placar_nao: z.number().nullable(),
+  placar_abstencao: z.number().nullable(),
+  url_fonte: z.string(),
+  url_api: z.string(),
+});
+
+const linhaVoto = z.object({
+  votacao_id: z.string(),
+  parlamentar_id: z.string(),
+  categoria: z.enum(CATEGORIAS_VOTO),
+  valor_original: z.string().nullable(),
+  motivo: z.string().nullable(),
+  partido: z.string().nullable(),
+  uf: z.string().nullable(),
+});
+
+type Parlamentar = ColetaLida['parlamentares'][number];
+type Votacao = ColetaLida['votacoes'][number];
+type Voto = ColetaLida['votos'][number];
+
+function parlamentarDaLinha(l: z.infer<typeof linhaParlamentar>): Parlamentar {
+  return { id: l.id, casa: l.casa, idCasa: l.id_casa, nome: l.nome, partido: l.partido, uf: l.uf, referenciaData: l.referencia_data };
+}
+
+function votacaoDaLinha(l: z.infer<typeof linhaVotacao>): unknown {
+  return {
+    id: l.id,
+    casa: l.casa,
+    idCasa: l.id_casa,
+    data: l.data,
+    dataHora: l.data_hora,
+    orgao: l.orgao,
+    descricao: l.descricao,
+    resultado: l.resultado,
+    secreta: l.secreta,
+    nominal: l.nominal,
+    proposicao:
+      l.proposicao_sigla !== null && l.proposicao_numero !== null
+        ? { sigla: l.proposicao_sigla, numero: l.proposicao_numero, ano: l.proposicao_ano, ementa: l.proposicao_ementa, idCasa: l.proposicao_id_casa, url: l.proposicao_url }
+        : null,
+    placar:
+      l.placar_sim !== null && l.placar_nao !== null && l.placar_abstencao !== null
+        ? { sim: l.placar_sim, nao: l.placar_nao, abstencao: l.placar_abstencao }
+        : null,
+    urlFonte: l.url_fonte,
+    urlApi: l.url_api,
+  };
+}
+
+function votoDaLinha(l: z.infer<typeof linhaVoto>): Voto {
+  return {
+    votacaoId: l.votacao_id,
+    parlamentarId: l.parlamentar_id,
+    categoria: l.categoria,
+    valorOriginal: l.valor_original,
+    motivo: l.motivo,
+    partido: l.partido,
+    uf: l.uf,
+  };
+}
+
+// Leitura ----------------------------------------------------------------------------------------
+
+export interface OpcoesDoSupabase {
+  /** Para os testes: troca a rede e o relógio. */
+  fetch?: typeof fetch;
+  agora?: () => number;
+  /** Quanto tempo parlamentares e votações ficam em memória. Padrão: 5 minutos. */
+  validadeEmMs?: number;
+  /** Linhas por requisição (o Supabase limita a 1000). */
+  tamanhoDaPagina?: number;
+}
+
+const LIMITE_DE_PAGINAS = 1000;
+
+function conferirLimite(limite: number): void {
+  if (!Number.isInteger(limite) || limite < 1) throw new RangeError(`limite inválido: ${limite}`);
+}
+
+export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: OpcoesDoSupabase = {}): FonteDeDados {
+  const buscar = opcoes.fetch ?? fetch;
+  const agora = opcoes.agora ?? Date.now;
+  const validade = opcoes.validadeEmMs ?? 5 * 60_000;
+  const tamanho = opcoes.tamanhoDaPagina ?? 1000;
+  const origem: OrigemDosDados = { tipo: 'supabase', url: config.url };
+
+  // A chave publicável vai só em `apikey`; a legada (JWT `anon`) também no Authorization.
+  const cabecalhos: Record<string, string> = { apikey: config.chave, Accept: 'application/json' };
+  if (papelDoJwt(config.chave) !== null) cabecalhos.Authorization = `Bearer ${config.chave}`;
+
+  async function lerTabela(tabela: string, filtro: string, ordem: string): Promise<unknown[]> {
+    const linhas: unknown[] = [];
+    for (let pagina = 0; pagina < LIMITE_DE_PAGINAS; pagina++) {
+      const caminho = `${config.url}/rest/v1/${tabela}?select=*${filtro}&order=${ordem}&limit=${tamanho}&offset=${pagina * tamanho}`;
+      const resposta = await buscar(caminho, { headers: cabecalhos, signal: AbortSignal.timeout(20_000) });
+      if (!resposta.ok) {
+        const dica = resposta.status === 401 || resposta.status === 403 ? ' (chave recusada)' : '';
+        throw new Error(`Supabase: a tabela ${tabela} respondeu HTTP ${resposta.status}${dica}. Confira SUPABASE_URL, a chave e os GRANTs das migrações.`);
+      }
+      const corpo: unknown = await resposta.json();
+      if (!Array.isArray(corpo)) throw new Error(`Supabase: a tabela ${tabela} não devolveu uma lista`);
+      linhas.push(...corpo);
+      if (corpo.length < tamanho) return linhas;
+    }
+    throw new Error(`Supabase: a tabela ${tabela} passou de ${LIMITE_DE_PAGINAS} páginas`);
+  }
+
+  const lerLinhas = <T extends z.ZodType>(esquema: T, tabela: string, linhas: unknown[]): Array<z.infer<T>> =>
+    linhas.map((linha, i) => {
+      const r = esquema.safeParse(linha);
+      if (!r.success) throw new Error(`Supabase: ${tabela}[${i}] fora do formato — ${r.error.issues[0]?.path.join('.')}: ${r.error.issues[0]?.message}`);
+      return r.data;
+    });
+
+  interface Carregado {
+    fonte: FonteDeDados;
+    votacoes: Map<string, Votacao>;
+    parlamentares: Map<string, Parlamentar>;
+  }
+  let guardado: { quando: number; dados: Carregado } | undefined;
+  let carregando: Promise<Carregado> | undefined;
+
+  async function carregar(): Promise<Carregado> {
+    const [brutosP, brutosV] = await Promise.all([lerTabela('parlamentar', '', 'id'), lerTabela('votacao', '', 'id')]);
+    const coleta = lerColeta(
+      {
+        parlamentares: lerLinhas(linhaParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha),
+        votacoes: lerLinhas(linhaVotacao, 'votacao', brutosV).map(votacaoDaLinha),
+        votos: [],
+      },
+      'os dados do Supabase',
+    );
+    return {
+      fonte: criarFonteDaColeta(coleta, origem),
+      votacoes: new Map(coleta.votacoes.map((v) => [v.id, v])),
+      parlamentares: new Map(coleta.parlamentares.map((p) => [p.id, p])),
+    };
+  }
+
+  /** Dados em memória; se a atualização falhar e já havia dados, segue com os antigos. */
+  async function dados(): Promise<Carregado> {
+    if (guardado && agora() - guardado.quando < validade) return guardado.dados;
+    carregando ??= carregar().finally(() => {
+      carregando = undefined;
+    });
+    try {
+      const novos = await carregando;
+      guardado = { quando: agora(), dados: novos };
+      return novos;
+    } catch (erro) {
+      if (guardado) return guardado.dados;
+      throw erro;
+    }
+  }
+
+  async function votosDo(coluna: 'parlamentar_id' | 'votacao_id', id: string): Promise<Voto[]> {
+    const ordem = coluna === 'parlamentar_id' ? 'votacao_id' : 'parlamentar_id';
+    const brutos = await lerTabela('voto', `&${coluna}=eq.${encodeURIComponent(id)}`, ordem);
+    return lerLinhas(linhaVoto, 'voto', brutos).map(votoDaLinha);
+  }
+
+  return {
+    origem,
+    async listarParlamentares() {
+      return (await dados()).fonte.listarParlamentares();
+    },
+    async buscarParlamentar(casa, idCasa) {
+      return (await dados()).fonte.buscarParlamentar(casa, idCasa);
+    },
+    async listarVotacoes(opcoesDaLista) {
+      return (await dados()).fonte.listarVotacoes(opcoesDaLista);
+    },
+    async votosDoParlamentar(parlamentarId, { limite = 50 } = {}): Promise<PaginaDeVotos> {
+      conferirLimite(limite);
+      const { votacoes } = await dados();
+      const itens: VotoNaVotacao[] = [];
+      for (const voto of await votosDo('parlamentar_id', parlamentarId)) {
+        const votacao = votacoes.get(voto.votacaoId);
+        if (votacao) itens.push({ votacao, voto });
+      }
+      itens.sort(compararMaisRecentePrimeiro);
+      return { itens: itens.slice(0, limite), total: itens.length };
+    },
+    async registrosDoParlamentar(parlamentarId): Promise<RegistroNaVotacao[]> {
+      const { fonte } = await dados();
+      const registros = await fonte.registrosDoParlamentar(parlamentarId);
+      if (registros.length === 0) return [];
+      const porVotacao = new Map((await votosDo('parlamentar_id', parlamentarId)).map((v) => [v.votacaoId, v]));
+      return registros.map(({ votacao }) => ({ votacao, voto: porVotacao.get(votacao.id) ?? null }));
+    },
+    async buscarVotacao(casa, idCasa): Promise<DetalheDaVotacao | null> {
+      const { fonte, parlamentares } = await dados();
+      const base = await fonte.buscarVotacao(casa, idCasa);
+      if (!base) return null;
+      const votos: VotoComParlamentar[] = [];
+      for (const voto of await votosDo('votacao_id', base.votacao.id)) {
+        const parlamentar = parlamentares.get(voto.parlamentarId);
+        if (parlamentar) votos.push({ voto, parlamentar });
+      }
+      votos.sort((a, b) => a.parlamentar.nome.localeCompare(b.parlamentar.nome, 'pt-BR'));
+      return { ...base, votos };
+    },
+  };
+}

@@ -1,13 +1,15 @@
 /**
- * Escolhe de onde o site lê. Sem configuração, usa os dados de exemplo (fictícios);
- * com `DADOS_ARQUIVO`, lê um arquivo gerado por `npm run votacoes`.
- * A leitura do Supabase entra aqui como mais uma opção.
+ * Escolhe de onde o site lê, nesta ordem:
+ *  1. `DADOS_ARQUIVO`: um arquivo gerado por `npm run votacoes` (desenvolvimento);
+ *  2. `SUPABASE_URL` + `SUPABASE_PUBLISHABLE_KEY`: o banco, só com a chave publicável;
+ *  3. sem nada: os dados de exemplo (fictícios).
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { criarFonteDaColeta, lerColeta } from './coleta';
 import { coletaDeExemplo } from './exemplo';
 import type { FonteDeDados } from './modelo';
+import { configuracaoDoSupabase, criarFonteDoSupabase } from './supabase';
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
 
@@ -16,9 +18,10 @@ let memoria: { chave: string; fonte: FonteDeDados } | undefined;
 
 export function fonteDeDados(ambiente: Ambiente = process.env): FonteDeDados {
   const caminho = ambiente.DADOS_ARQUIVO?.trim() || null;
-  const chave = caminho ?? '(exemplo)';
+  const supabase = caminho ? null : configuracaoDoSupabase(ambiente);
+  const chave = caminho ?? (supabase ? `supabase:${supabase.url}` : '(exemplo)');
   if (memoria?.chave === chave) return memoria.fonte;
-  const fonte = caminho ? fonteDoArquivo(caminho) : fonteDeExemplo();
+  const fonte = caminho ? fonteDoArquivo(caminho) : supabase ? criarFonteDoSupabase(supabase) : fonteDeExemplo();
   memoria = { chave, fonte };
   return fonte;
 }

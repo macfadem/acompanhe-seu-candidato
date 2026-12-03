@@ -72,11 +72,12 @@ export interface PaginaDeVotacoes {
 /** De onde vieram os dados — o site mostra isso para quem lê. */
 export type OrigemDosDados =
   | { tipo: 'exemplo' }
-  | { tipo: 'arquivo'; caminho: string; geradoEm: string | null; intervalo: { de: string; ate: string } | null };
+  | { tipo: 'arquivo'; caminho: string; geradoEm: string | null; intervalo: { de: string; ate: string } | null }
+  | { tipo: 'supabase'; url: string };
 
 /**
- * Porta de leitura do site. Hoje há uma implementação a partir do arquivo da coleta;
- * a leitura do Supabase entra como outra implementação desta mesma interface.
+ * Porta de leitura do site. Há duas implementações: a do arquivo da coleta (desenvolvimento e dados
+ * de exemplo) e a do Supabase (`supabase.ts`), que lê o banco só com a chave publicável.
  */
 export interface FonteDeDados {
   readonly origem: OrigemDosDados;

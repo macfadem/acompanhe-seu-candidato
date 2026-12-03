@@ -24,8 +24,8 @@ O que este projeto mantém diferente, de propósito:
 
 ## 1. No ar com dados reais (meta: 20/12)
 
-- [ ] **Projeto no Supabase** (manual): criar o projeto e cadastrar os secrets, como no README. *Pronto quando* a coleta diária grava no banco.
-- [ ] **Fonte do Supabase**: implementar `FonteDeDados` (`packages/app/src/fontes/modelo.ts`) lendo `parlamentar`, `votacao` e `voto` com a chave pública (anon) e o RLS, inclusive os filtros de `listarVotacoes` (tipo e tema pelas regras de `classificacao.ts`, em memória ou numa coluna calculada na gravação). *Pronto quando* `SUPABASE_URL` e `SUPABASE_ANON_KEY` trocam a fonte sem mudar nenhuma página; os testes da fonte do arquivo rodam também contra ela; nenhuma chave `service_role` chega ao site.
+- [x] **Projeto no Supabase** (manual): projeto criado, secrets cadastrados, coleta e candidatos TSE gravando (03/12).
+- [x] **Fonte do Supabase** (`packages/app/src/fontes/supabase.ts`): lê `parlamentar`, `votacao` e `voto` pela Data API com a chave **publicável** (as chaves antigas `anon` e `service_role` saem de linha no início de 2027) e o RLS; tipo e tema pelas regras de `classificacao.ts`, em memória. `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` trocam a fonte sem mudar nenhuma página; um teste compara cada método com a fonte do arquivo; chave secreta é recusada.
 - [ ] **Deploy**: preview por pull request e produção no merge da `main`. *Pronto quando* cada PR ganha um link de preview.
 - [ ] **Atualização sem novo deploy**: páginas em cache, revalidadas depois da coleta diária. *Pronto quando* um voto novo no banco aparece no site no mesmo dia, sem deploy.
 - [ ] **Paginação dos votos do crachá** (hoje, os 50 mais recentes), com os mesmos filtros de tipo e tema do Congresso. *Pronto quando* há anterior/próxima com o total certo e o recorte tem teste.
