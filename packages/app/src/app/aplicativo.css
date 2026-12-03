@@ -707,13 +707,14 @@ a.quadrado:hover {
   font-variant-numeric: tabular-nums;
 }
 
-.pauta ul {
+.pauta > section > ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.pauta li {
+/* Só os itens da pauta: as etiquetas de tipo e tema também são <li> e não podem herdar isto. */
+.pauta > section > ul > li {
   display: grid;
   gap: var(--espaco-1);
   padding-block: var(--espaco-4);
