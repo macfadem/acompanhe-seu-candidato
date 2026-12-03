@@ -1,7 +1,8 @@
 /*
  * Cara de aplicativo: barra de seções embaixo no celular, cartões de pessoa, crachá, números,
- * grade de registros e tabelas de comparação. Mesmas cores do site: tinta, papel e o violeta
- * do carimbo, usado só para o que é registro oficial ou para onde se está.
+ * grade de registros e tabelas de comparação. Mesmas cores do site: tinta, concreto e o violeta
+ * do carimbo, usado só para o que é registro oficial ou para onde se está. O resultado de cada
+ * votação sai como um carimbo de verdade (borda dupla, levemente torto): é o elemento marcante.
  */
 
 :root {
@@ -161,9 +162,9 @@ cite {
   align-items: center;
   justify-content: center;
   min-height: 2.75rem;
-  padding: 0 1rem;
+  padding: 0 1.1rem;
   border: 2px solid var(--tinta);
-  border-radius: 0.5rem;
+  border-radius: 0.3rem;
   background: var(--tinta);
   color: var(--folha);
   font: inherit;
@@ -204,8 +205,12 @@ cite {
 
 .busca label {
   display: block;
-  margin-bottom: var(--espaco-1);
+  margin-bottom: var(--espaco-2);
   font-weight: 700;
+}
+
+.busca {
+  max-width: 40rem;
 }
 
 .busca-linha {
@@ -216,10 +221,10 @@ cite {
 .busca input[type='search'] {
   flex: 1;
   min-width: 0;
-  min-height: 2.75rem;
-  padding: 0 0.8rem;
+  min-height: 3rem;
+  padding: 0 0.9rem;
   border: 2px solid var(--tinta);
-  border-radius: 0.5rem;
+  border-radius: 0.3rem;
   background: var(--folha);
   color: var(--tinta);
   font: inherit;
@@ -250,9 +255,10 @@ cite {
   place-items: center;
   width: 2rem;
   height: 2rem;
-  border: 2px solid var(--carimbo);
   border-radius: 50%;
-  color: var(--carimbo);
+  background: var(--carimbo);
+  color: var(--folha);
+  font-stretch: var(--larga);
   font-weight: 800;
 }
 
@@ -268,48 +274,63 @@ cite {
   }
 }
 
+/* Os 27 estados num painel de siglas: grade colada, separada por fios, sigla grande e larga.
+   Cada casa desenha o próprio fio à direita e embaixo; o painel, o de cima e o da esquerda. */
 .ufs {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
-  gap: var(--espaco-2);
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
   margin: var(--espaco-3) 0 0;
   padding: 0;
+  border-top: 1px solid var(--linha);
+  border-left: 1px solid var(--linha);
   list-style: none;
 }
 
 .ufs a {
   display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: baseline;
-  column-gap: var(--espaco-2);
+  align-content: start;
   height: 100%;
-  padding: var(--espaco-3);
-  border: 1px solid var(--linha);
-  border-radius: 0.5rem;
+  padding: var(--espaco-3) 0.7rem;
   background: var(--folha);
+  box-shadow: inset -1px -1px 0 var(--linha);
   text-decoration: none;
 }
 
 .ufs a:hover {
-  border-color: var(--tinta);
+  background: var(--carimbo-fundo);
+}
+
+.ufs a:hover strong {
+  color: var(--carimbo);
 }
 
 .ufs strong {
-  font-size: var(--texto-m);
-  letter-spacing: 0.02em;
+  font-size: 1.9rem;
+  font-stretch: var(--larga);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.01em;
 }
 
 .uf-nome {
-  overflow: hidden;
+  margin-top: var(--espaco-2);
   font-size: var(--texto-p);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 600;
+  line-height: 1.25;
 }
 
 .uf-contagem {
-  grid-column: 1 / -1;
+  margin-top: var(--espaco-1);
   color: var(--apagado);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+@media (min-width: 48rem) {
+  .ufs {
+    grid-template-columns: repeat(7, 1fr);
+  }
 }
 
 /* Cartões de pessoa ------------------------------------------------------------- */
@@ -320,12 +341,12 @@ cite {
   place-items: center;
   width: 2.75rem;
   height: 2.75rem;
-  border: 1px solid var(--linha);
-  border-radius: 0.5rem;
-  background: var(--papel);
-  color: var(--apagado);
+  border-radius: 0.3rem;
+  background: var(--concreto);
+  color: var(--tinta);
+  font-stretch: var(--larga);
   font-weight: 800;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
 }
 
 .monograma-grande {
@@ -349,8 +370,12 @@ cite {
   gap: var(--espaco-3);
   padding: var(--espaco-3);
   border: 1px solid var(--linha);
-  border-radius: 0.5rem;
+  border-radius: 0.3rem;
   background: var(--folha);
+}
+
+.cartao:has(.cartao-nome:hover) {
+  border-color: var(--tinta);
 }
 
 .cartao-texto {
@@ -361,6 +386,7 @@ cite {
 
 .cartao-nome {
   font-weight: 700;
+  line-height: 1.3;
 }
 
 .cartao-detalhe {
@@ -376,21 +402,21 @@ cite {
   grid-template-columns: auto 1fr;
   gap: var(--espaco-4);
   align-items: start;
-  padding: calc(var(--espaco-5) + 0.5rem) var(--espaco-4) var(--espaco-4);
+  max-width: 44rem;
+  padding: calc(2.6rem + var(--espaco-4)) var(--espaco-4) var(--espaco-4);
   border: 1px solid var(--linha);
-  border-top: 6px solid var(--carimbo);
-  border-radius: 0.9rem;
-  background: var(--folha);
+  border-radius: 0.8rem;
+  background: linear-gradient(var(--carimbo) 0 2.6rem, var(--folha) 2.6rem);
+  box-shadow: 0 1px 0 var(--linha), 0 12px 28px -18px rgb(29 26 51 / 0.45);
 }
 
 .cracha::before {
   content: '';
   position: absolute;
-  top: 0.7rem;
+  top: 1rem;
   left: 50%;
-  width: 3.2rem;
-  height: 0.6rem;
-  border: 1px solid var(--linha);
+  width: 3.4rem;
+  height: 0.65rem;
   border-radius: 1rem;
   background: var(--papel);
   transform: translateX(-50%);
@@ -398,7 +424,9 @@ cite {
 
 .cracha h1 {
   margin: 0;
-  font-size: clamp(1.6rem, 1.2rem + 2.4vw, 2.4rem);
+  font-size: clamp(1.7rem, 1.1rem + 2.8vw, 2.6rem);
+  font-weight: 820;
+  line-height: 1.05;
   letter-spacing: -0.02em;
 }
 
@@ -407,6 +435,11 @@ cite {
   color: var(--carimbo);
   font-size: var(--texto-p);
   font-weight: 700;
+}
+
+.cracha .monograma-grande {
+  background: var(--carimbo-fundo);
+  color: var(--carimbo);
 }
 
 .cracha .identificacao {
@@ -428,15 +461,14 @@ cite {
 .numeros {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: var(--espaco-2);
+  gap: 0 var(--espaco-4);
   margin: var(--espaco-3) 0 0;
+  border-top: 2px solid var(--tinta);
 }
 
 .numero {
-  padding: var(--espaco-3);
-  border: 1px solid var(--linha);
-  border-radius: 0.5rem;
-  background: var(--folha);
+  padding: var(--espaco-3) 0;
+  border-bottom: 1px solid var(--linha);
 }
 
 .numero-largo {
@@ -445,10 +477,12 @@ cite {
 
 .numero dd {
   margin: 0;
-  font-size: 1.7rem;
+  font-size: 2.1rem;
+  font-stretch: var(--larga);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
-  line-height: 1.1;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
 }
 
 .numero dd span {
@@ -508,20 +542,20 @@ cite {
   display: block;
   width: 1.5rem;
   height: 1.5rem;
-  border: 2px solid var(--tinta);
-  border-radius: 0.25rem;
+  border: 2px solid var(--carimbo);
+  border-radius: 0.2rem;
 }
 
 .quadrado-voto {
-  background: var(--tinta);
+  background: var(--carimbo);
 }
 
 .quadrado-ausencia {
-  background: repeating-linear-gradient(45deg, var(--tinta) 0 2px, transparent 2px 6px);
+  background: repeating-linear-gradient(45deg, var(--carimbo) 0 2px, transparent 2px 6px);
 }
 
 .quadrado-outro {
-  background: radial-gradient(circle, var(--tinta) 0 28%, transparent 30%);
+  background: radial-gradient(circle, var(--carimbo) 0 28%, transparent 30%);
 }
 
 .quadrado-sem_registro {
@@ -530,7 +564,7 @@ cite {
 }
 
 a.quadrado:hover {
-  outline: 2px solid var(--carimbo);
+  outline: 2px solid var(--tinta);
   outline-offset: 1px;
 }
 
@@ -584,7 +618,8 @@ a.quadrado:hover {
   max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--linha);
-  border-radius: 0.5rem;
+  border-top: 2px solid var(--tinta);
+  border-radius: 0 0 0.3rem 0.3rem;
   background: var(--folha);
 }
 
@@ -609,6 +644,8 @@ a.quadrado:hover {
 
 .tabela thead th {
   font-size: 1rem;
+  font-stretch: var(--larga);
+  font-weight: 750;
 }
 
 .tabela tbody th {
@@ -660,7 +697,12 @@ a.quadrado:hover {
 }
 
 .pauta h2 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--espaco-3);
   margin: 0 0 var(--espaco-2);
+  padding-bottom: var(--espaco-2);
+  border-bottom: 2px solid var(--tinta);
   font-size: var(--texto-m);
   font-variant-numeric: tabular-nums;
 }
@@ -674,8 +716,12 @@ a.quadrado:hover {
 .pauta li {
   display: grid;
   gap: var(--espaco-1);
-  padding-block: var(--espaco-3);
+  padding-block: var(--espaco-4);
   border-top: 1px solid var(--linha);
+}
+
+.pauta h2 + ul > li:first-child {
+  border-top: 0;
 }
 
 .pauta p {
@@ -690,8 +736,11 @@ a.quadrado:hover {
 }
 
 .pauta-titulo {
-  font-size: 1.1rem;
-  font-weight: 700;
+  justify-self: start;
+  font-size: 1.2rem;
+  font-stretch: var(--larga);
+  font-weight: 760;
+  line-height: 1.2;
 }
 
 .resultado {
@@ -707,11 +756,33 @@ a.quadrado:hover {
   display: inline-block;
   padding: 0.2em 0.65em 0.25em;
   border: 2px solid var(--carimbo);
-  border-radius: 0.4em;
+  border-radius: 0.3em;
   background: var(--carimbo-fundo);
   color: var(--carimbo);
-  font-weight: 700;
+  font-stretch: var(--larga);
+  font-weight: 750;
   line-height: 1.25;
+}
+
+/* Na página da votação, o resultado é carimbado: borda dupla, caixa alta, um pouco torto.
+   O mesmo carimbo para aprovada, rejeitada ou indefinido: o site não "torce" por nenhum. */
+.resultado .carimbo {
+  max-width: 100%;
+  margin: var(--espaco-3) var(--espaco-4) var(--espaco-3) 0.3rem;
+  padding: 0.35em 0.9em 0.4em;
+  border-width: 3px;
+  outline: 1.5px solid var(--carimbo);
+  outline-offset: 3px;
+  background: transparent;
+  font-size: clamp(1.2rem, 0.9rem + 1.4vw, 1.6rem);
+  font-weight: 850;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  transform: rotate(-2.5deg);
+}
+
+.resultado {
+  align-items: center;
 }
 
 .links {
@@ -796,11 +867,10 @@ a.quadrado:hover {
 }
 
 .etiqueta {
-  padding: 0.05rem 0.55rem 0.1rem;
-  border: 1px solid var(--linha);
-  border-radius: 2rem;
-  background: var(--folha);
-  color: var(--apagado);
+  padding: 0.05rem 0.5rem 0.1rem;
+  border-radius: 0.2rem;
+  background: var(--concreto);
+  color: var(--tinta);
   line-height: 1.5;
 }
 
@@ -810,14 +880,14 @@ a.quadrado:hover {
 }
 
 .etiqueta:has(a:hover) {
-  border-color: var(--apagado);
-  color: var(--tinta);
+  background: var(--carimbo-fundo);
+  color: var(--carimbo);
 }
 
-/* O tipo não é um tema: traço em vez de linha cheia, e sem link. */
+/* O tipo não é um tema: contorno tracejado em vez de fundo, e sem link. */
 .etiqueta-tipo {
-  border-style: dashed;
-  border-color: var(--apagado);
+  border: 1px dashed var(--apagado);
+  background: none;
   color: var(--tinta);
   font-weight: 600;
 }
@@ -829,11 +899,10 @@ a.quadrado:hover {
 .filtros-votacoes {
   display: grid;
   gap: var(--espaco-3);
-  margin-top: var(--espaco-4);
-  padding: var(--espaco-3);
-  border: 1px solid var(--linha);
-  border-radius: 0.5rem;
-  background: var(--folha);
+  margin-top: var(--espaco-5);
+  padding: var(--espaco-4);
+  border-radius: 0.3rem;
+  background: var(--concreto);
 }
 
 .filtros-votacoes p {
@@ -856,7 +925,7 @@ a.quadrado:hover {
   min-height: 2.75rem;
   padding: 0 0.75rem;
   border: 1px solid var(--apagado);
-  border-radius: 0.5rem;
+  border-radius: 0.3rem;
   background: var(--folha);
   color: var(--tinta);
   font: inherit;
@@ -871,11 +940,11 @@ a.quadrado:hover {
 
 @media (min-width: 40rem) {
   .filtros-votacoes {
-    grid-template-columns: 1fr 1.25fr 1fr;
+    grid-template-columns: 1fr 1.25fr 1fr auto;
+    align-items: end;
   }
 
-  .campo-largo,
-  .campo-acoes {
+  .campo-largo {
     grid-column: 1 / -1;
   }
 }
@@ -937,8 +1006,8 @@ a.quadrado:hover {
 }
 
 .linha-do-tempo-atual::before {
-  background: var(--tinta) !important;
-  border-color: var(--tinta) !important;
+  background: var(--carimbo) !important;
+  border-color: var(--carimbo) !important;
 }
 
 .linha-do-tempo a,
