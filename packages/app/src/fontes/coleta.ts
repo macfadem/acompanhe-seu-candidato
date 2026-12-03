@@ -175,7 +175,9 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
       if (!parlamentar) return [];
       const votoPorVotacao = new Map((votosPorParlamentar.get(parlamentarId) ?? []).map((i) => [i.votacao.id, i.voto]));
       return maisRecentes
-        .filter((v) => v.casa === parlamentar.casa)
+        // Só as nominais: na simbólica a fonte não registra o voto de ninguém, e contá-la como
+        // "sem registro" faria parecer falta (com dados reais, a maioria das votações é simbólica).
+        .filter((v) => v.casa === parlamentar.casa && v.nominal)
         .map((votacao) => ({ votacao, voto: votoPorVotacao.get(votacao.id) ?? null }))
         .reverse();
     },

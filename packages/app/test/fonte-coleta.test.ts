@@ -94,7 +94,7 @@ describe('criarFonteDaColeta', () => {
     await expect(fonte.votosDoParlamentar('camara:1', { limite })).rejects.toThrow(RangeError);
   });
 
-  it('registros: todas as votações da casa, da mais antiga para a mais recente, com null onde não há registro', async () => {
+  it('registros: todas as votações nominais da casa, da mais antiga para a mais recente, com null onde não há registro', async () => {
     const registros = await fonte.registrosDoParlamentar('camara:2');
     expect(registros.map((r) => [r.votacao.id, r.voto?.categoria ?? null])).toEqual([
       ['camara:10-1', null],
@@ -104,6 +104,26 @@ describe('criarFonteDaColeta', () => {
     ]);
     expect(await fonte.registrosDoParlamentar('senado:5')).toEqual([]);
     expect(await fonte.registrosDoParlamentar('camara:999')).toEqual([]);
+  });
+
+  it('registros: votação simbólica fica de fora, porque a fonte não registra o voto de ninguém nela', async () => {
+    const comSimbolica = criarFonteDaColeta(
+      coleta({
+        parlamentares: [parlamentar('camara:1', 'Ana')],
+        votacoes: [
+          votacao('camara:20-1', '2026-10-01'),
+          votacao('camara:21-1', '2026-10-02', { nominal: false, placar: null }),
+          votacao('camara:22-1', '2026-10-03'),
+        ],
+        votos: [voto('camara:20-1', 'camara:1')],
+      }),
+      origem,
+    );
+    const registros = await comSimbolica.registrosDoParlamentar('camara:1');
+    expect(registros.map((r) => [r.votacao.id, r.voto?.categoria ?? null])).toEqual([
+      ['camara:20-1', 'sim'],
+      ['camara:22-1', null],
+    ]);
   });
 
   it('lista as votações da mais recente para a mais antiga, com filtro por casa e limite', async () => {

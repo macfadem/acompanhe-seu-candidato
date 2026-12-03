@@ -26,7 +26,7 @@ O que este projeto mantém diferente, de propósito:
 
 - [x] **Projeto no Supabase** (manual): projeto criado, secrets cadastrados, coleta e candidatos TSE gravando (03/12).
 - [x] **Fonte do Supabase** (`packages/app/src/fontes/supabase.ts`): lê `parlamentar`, `votacao` e `voto` pela Data API com a chave **publicável** (as chaves antigas `anon` e `service_role` saem de linha no início de 2027) e o RLS; tipo e tema pelas regras de `classificacao.ts`, em memória. `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` trocam a fonte sem mudar nenhuma página; um teste compara cada método com a fonte do arquivo; chave secreta é recusada.
-- [ ] **Deploy**: preview por pull request e produção no merge da `main`. *Pronto quando* cada PR ganha um link de preview.
+- [x] **Deploy** na Vercel: no ar em https://acompanhe-seu-candidato.vercel.app desde 03/12, lendo do Supabase. Falta conferir: cada PR ganha um link de preview.
 - [ ] **Atualização sem novo deploy**: páginas em cache, revalidadas depois da coleta diária. *Pronto quando* um voto novo no banco aparece no site no mesmo dia, sem deploy.
 - [ ] **Paginação dos votos do crachá** (hoje, os 50 mais recentes), com os mesmos filtros de tipo e tema do Congresso. *Pronto quando* há anterior/próxima com o total certo e o recorte tem teste.
 
