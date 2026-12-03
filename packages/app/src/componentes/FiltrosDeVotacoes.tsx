@@ -14,7 +14,7 @@ export function FiltrosDeVotacoes({ filtros }: { filtros: FiltrosDoCongresso }) 
           name="q"
           defaultValue={filtros.busca}
           maxLength={80}
-          placeholder="Número ou palavra, ex.: PL 2338, escola"
+          placeholder="Ex.: PL 2338 ou escola"
         />
       </p>
       <p className="campo">
