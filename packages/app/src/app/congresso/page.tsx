@@ -1,58 +1,91 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { fonteDeDados } from '@/fontes/escolher';
-import { ehCasa } from '@/fontes/modelo';
-import { ROTULO_CASA } from '@/apresentacao/rotulos';
+import { plural } from '@/apresentacao/formatos';
+import { caminhoDoCongresso, lerFiltrosDoCongresso, temFiltro, TIPOS_PADRAO } from '@/apresentacao/votacoes';
+import { FiltrosDeVotacoes } from '@/componentes/FiltrosDeVotacoes';
 import { ListaDeVotacoes } from '@/componentes/ListaDeVotacoes';
+import { Paginacao } from '@/componentes/Paginacao';
 
 export const metadata: Metadata = {
   title: 'Votações do Congresso',
-  description: 'As votações nominais de plenário mais recentes da Câmara e do Senado, com o resultado e o voto de cada parlamentar.',
+  description:
+    'As votações de plenário da Câmara e do Senado, da mais recente para a mais antiga, com tema, resultado e como cada partido votou.',
 };
 
-type Props = { searchParams: Promise<{ casa?: string | string[] }> };
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
-const LIMITE = 60;
-const FILTROS = [
-  ['', 'Todas'],
-  ['camara', ROTULO_CASA.camara],
-  ['senado', ROTULO_CASA.senado],
-] as const;
+const POR_PAGINA = 40;
 
 export default async function PaginaDoCongresso({ searchParams }: Props) {
-  const bruto = (await searchParams).casa;
-  const valor = Array.isArray(bruto) ? bruto[0] : bruto;
-  const casa = valor && ehCasa(valor) ? valor : undefined;
-  const { itens, total } = await fonteDeDados().listarVotacoes({ casa, limite: LIMITE });
+  const filtros = lerFiltrosDoCongresso(await searchParams);
+  const fonte = fonteDeDados();
+  const recorte = { casa: filtros.casa ?? undefined, tema: filtros.tema ?? undefined, busca: filtros.busca || undefined };
+  const tipos = filtros.mostrar === 'tudo' ? undefined : TIPOS_PADRAO;
+
+  const [pagina, comTudo, camara, senado] = await Promise.all([
+    fonte.listarVotacoes({ ...recorte, tipos, limite: POR_PAGINA, deslocamento: (filtros.pagina - 1) * POR_PAGINA }),
+    fonte.listarVotacoes({ ...recorte, limite: 1 }),
+    fonte.listarVotacoes({ casa: 'camara', limite: 1 }),
+    fonte.listarVotacoes({ casa: 'senado', limite: 1 }),
+  ]);
+  const escondidas = comTudo.total - pagina.total;
+  const paginas = Math.max(1, Math.ceil(pagina.total / POR_PAGINA));
 
   return (
     <>
       <header className="abertura">
         <h1>O que o Congresso votou</h1>
         <p>
-          As votações nominais de plenário, da mais recente para a mais antiga. Nas votações simbólicas, que são a
-          maioria, a fonte oficial não registra o voto de cada parlamentar.
+          As votações de plenário da Câmara e do Senado, da mais recente para a mais antiga. Toque numa votação para
+          ver o que estava em jogo, o placar e como cada partido votou.
         </p>
       </header>
 
-      <nav aria-label="Filtrar por casa" className="filtros">
-        {FILTROS.map(([chave, rotulo]) => (
-          <Link key={chave} href={chave ? `/congresso?casa=${chave}` : '/congresso'} aria-current={(casa ?? '') === chave ? 'true' : undefined}>
-            {rotulo}
-          </Link>
-        ))}
-      </nav>
+      <dl className="numeros">
+        <div className="numero numero-largo">
+          <dd>{camara.total + senado.total}</dd>
+          <dt>votações de plenário no período coletado</dt>
+        </div>
+        <div className="numero">
+          <dd>{camara.total}</dd>
+          <dt>na Câmara</dt>
+        </div>
+        <div className="numero">
+          <dd>{senado.total}</dd>
+          <dt>no Senado</dt>
+        </div>
+      </dl>
 
-      {total === 0 ? (
-        <p className="vazio">Nenhuma votação nominal nos dados carregados.</p>
+      <FiltrosDeVotacoes filtros={filtros} />
+
+      <p className="contagem" role="status">
+        {pagina.total === 0
+          ? 'Nenhuma votação com estes filtros.'
+          : `${plural(pagina.total, 'votação', 'votações')}${temFiltro(filtros) ? ' com estes filtros' : ''}.`}{' '}
+        {escondidas > 0 ? (
+          <>
+            {plural(escondidas, 'pedido ou procedimento fica', 'pedidos e procedimentos ficam')} de fora (urgência, adiamento,
+            retirada de pauta, redação final).{' '}
+            <Link href={caminhoDoCongresso({ ...filtros, mostrar: 'tudo', pagina: 1 })}>Mostrar tudo</Link>
+          </>
+        ) : null}
+      </p>
+
+      {pagina.itens.length === 0 && pagina.total > 0 ? (
+        <p className="vazio">
+          Esta página não existe mais. <Link href={caminhoDoCongresso({ ...filtros, pagina: 1 })}>Voltar à primeira</Link>
+        </p>
       ) : (
-        <>
-          <p className="contagem">
-            {itens.length < total ? `As ${itens.length} mais recentes de ${total} votações.` : total === 1 ? '1 votação.' : `${total} votações.`}
-          </p>
-          <ListaDeVotacoes votacoes={itens} />
-        </>
+        <ListaDeVotacoes votacoes={pagina.itens} />
       )}
+
+      <Paginacao pagina={filtros.pagina} paginas={paginas} caminho={(p) => caminhoDoCongresso({ ...filtros, pagina: p })} />
+
+      <p className="nota-fonte">
+        Tipo e temas saem de regras de texto, as mesmas para todas as votações. <Link href="/sobre#classificacao">Veja as regras</Link>.
+        Na votação simbólica, a fonte oficial não registra o voto de cada parlamentar.
+      </p>
     </>
   );
 }

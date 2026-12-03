@@ -2,7 +2,7 @@
  * DADOS FICTÍCIOS para desenvolver e testar o site sem banco. Nomes, partidos (PEX, PFI, PDM),
  * proposições e votos são inventados; nenhum corresponde a pessoa ou votação real.
  * Gerados sempre iguais (sem sorteio), no mesmo formato do arquivo de `npm run votacoes`:
- * 2 deputados e 1 senador por UF, 8 votações na Câmara e 6 no Senado.
+ * 2 deputados e 1 senador por UF, 11 votações na Câmara (duas simbólicas) e 6 no Senado.
  */
 import type { CategoriaVoto } from '@acompanhe/pipeline/tipos';
 import { UFS } from '../apresentacao/ufs';
@@ -43,6 +43,8 @@ interface Roteiro {
   resultado: Votacao['resultado'];
   secreta?: true;
   semProposicao?: true;
+  /** Votação simbólica: a fonte não registra o voto de cada parlamentar. */
+  simbolica?: true;
 }
 
 const ROTEIRO: readonly Roteiro[] = [
@@ -60,6 +62,10 @@ const ROTEIRO: readonly Roteiro[] = [
   { casa: 'senado', data: '2026-10-08', hora: '16:12:30', sigla: 'PL', numero: '9002', ementa: 'Cria programa de apoio a hortas escolares.', descricao: 'Rejeitado o Projeto de Lei nº 9.002, de 2026.', resultado: 'rejeitada' },
   { casa: 'senado', data: '2026-10-22', hora: '17:45:00', sigla: 'OFS', numero: '12', ementa: 'Indicação para chefiar missão diplomática.', descricao: 'Votação secreta para escolha de chefe de missão diplomática.', resultado: 'aprovada', secreta: true },
   { casa: 'senado', data: '2026-10-29', hora: '15:30:00', sigla: 'PLP', numero: '120', ementa: 'Estabelece prazos para a publicação de contratos de municípios.', descricao: 'Aprovado o Projeto de Lei Complementar nº 120, de 2026.', resultado: 'aprovada' },
+  // O caminho do PL 9001 no plenário da Câmara no mesmo dia: urgência, texto-base (acima), destaque e redação final.
+  { casa: 'camara', data: '2026-10-28', hora: '18:05:00', sigla: 'PL', numero: '9001', ementa: 'Dispõe sobre a publicação, em formato aberto, dos horários do transporte público intermunicipal.', descricao: 'Aprovado o Requerimento de Urgência (Art. 155 do RICD).', resultado: 'aprovada', simbolica: true },
+  { casa: 'camara', data: '2026-10-28', hora: '20:02:00', sigla: 'PL', numero: '9001', ementa: 'Dispõe sobre a publicação, em formato aberto, dos horários do transporte público intermunicipal.', descricao: 'Mantido o texto.', resultado: 'indefinido' },
+  { casa: 'camara', data: '2026-10-28', hora: '20:31:00', sigla: 'PL', numero: '9001', ementa: 'Dispõe sobre a publicação, em formato aberto, dos horários do transporte público intermunicipal.', descricao: 'Aprovada a Redação Final assinada pelo relator.', resultado: 'aprovada', simbolica: true },
 ];
 
 /** Sequência fixa de registros; `null` = a fonte não traz registro (na Câmara, quem não votou não é listado). */
@@ -123,7 +129,7 @@ export function coletaDeExemplo(): ColetaLida & { avisos: never[] } {
     const placar = { sim: 0, nao: 0, abstencao: 0 };
 
     pessoas
-      .filter((p) => p.casa === r.casa)
+      .filter((p) => p.casa === r.casa && !r.simbolica)
       .forEach((p, k) => {
         const padrao = PADRAO[r.casa];
         const categoria = r.secreta ? (k % 7 === 3 ? null : 'secreto') : (padrao[(k * 5 + v * 3) % padrao.length] ?? null);
@@ -153,11 +159,11 @@ export function coletaDeExemplo(): ColetaLida & { avisos: never[] } {
       descricao: `${r.descricao} (exemplo fictício)`,
       resultado: r.resultado,
       secreta: r.secreta ?? false,
-      nominal: true,
+      nominal: !r.simbolica,
       proposicao: r.semProposicao
         ? null
         : { sigla: r.sigla, numero: r.numero, ano: 2026, ementa: `Exemplo fictício: ${r.ementa}`, idCasa: `99${r.numero}`, url: FONTE[r.casa].proposicao },
-      placar: r.secreta ? null : placar,
+      placar: r.secreta || r.simbolica ? null : placar,
       urlFonte: FONTE[r.casa].urlFonte,
       urlApi: FONTE[r.casa].urlApi,
     });

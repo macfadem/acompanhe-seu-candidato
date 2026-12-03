@@ -2,6 +2,7 @@ import Link from 'next/link';
 import type { Parlamentar, VotoNaVotacao } from '@/fontes/modelo';
 import { ROTULO_RESULTADO, ROTULO_VOTO } from '@/apresentacao/rotulos';
 import { caminhoDaVotacao, formatarData, formatarPlacar, partidoUf, tituloDaVotacao } from '@/apresentacao/formatos';
+import { Etiquetas } from './Etiquetas';
 import estilos from './ListaDeVotos.module.css';
 
 interface Props {
@@ -38,6 +39,7 @@ export function ListaDeVotos({ parlamentar, itens }: Props) {
                 <h3 id={idTitulo} className={estilos.titulo}>
                   <Link href={caminhoDaVotacao(votacao)}>{tituloDaVotacao(votacao)}</Link>
                 </h3>
+                <Etiquetas votacao={votacao} />
                 {votacao.proposicao?.ementa ? <p className={estilos.ementa}>{votacao.proposicao.ementa}</p> : null}
                 {votacao.proposicao ? <p className={estilos.descricao}>{votacao.descricao}</p> : null}
 

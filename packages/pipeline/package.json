@@ -10,7 +10,8 @@
   },
   "exports": {
     "./tipos": "./src/tipos.ts",
-    "./arquivo-coleta": "./src/arquivo-coleta.ts"
+    "./arquivo-coleta": "./src/arquivo-coleta.ts",
+    "./classificacao": "./src/classificacao.ts"
   },
   "scripts": {
     "votacoes": "tsx src/cli.ts",

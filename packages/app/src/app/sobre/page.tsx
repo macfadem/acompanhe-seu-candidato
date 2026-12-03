@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { fonteDeDados } from '@/fontes/escolher';
+import { descreverPalavra, EXPLICACAO_TIPO, ROTULO_TIPO, TEMAS } from '@/apresentacao/votacoes';
 import { Legenda } from '@/componentes/Legenda';
 import { PeriodoDaColeta } from '@/componentes/OrigemDosDados';
 
@@ -56,7 +57,10 @@ export default function PaginaSobre() {
       <section className="secao" aria-labelledby="titulo-limites">
         <h2 id="titulo-limites">Limites que vale conhecer</h2>
         <ul className="lista">
-          <li>Só entram votações nominais de plenário. As simbólicas não registram o voto de cada um.</li>
+          <li>
+            Só entram votações de plenário. A maioria é simbólica: a fonte registra o resultado, mas não o voto de cada
+            um. Por isso o crachá de cada parlamentar mostra só as votações nominais.
+          </li>
           <li>
             A Câmara não lista quem não votou. Por isso “sem registro” não é o mesmo que falta: o mandato pode não
             estar em exercício naquele dia.
@@ -66,6 +70,42 @@ export default function PaginaSobre() {
         <p>
           Veja também <Link href="/cargos">o que faz cada cargo</Link>.
         </p>
+      </section>
+
+      <section className="secao" id="classificacao" aria-labelledby="titulo-classificacao">
+        <h2 id="titulo-classificacao">Como classificamos as votações</h2>
+        <p>
+          O tipo e os temas de cada votação saem de regras de texto escritas à mão, as mesmas para todas as votações e
+          todos os parlamentares. Não usamos inteligência artificial e não avaliamos o mérito de nada.
+        </p>
+        <h3>Tipo: o que estava em votação</h3>
+        <dl className="fatos">
+          {(['decisao', 'autoridade', 'procedimento'] as const).map((tipo) => (
+            <div key={tipo}>
+              <dt>{ROTULO_TIPO[tipo]}</dt>
+              <dd>{EXPLICACAO_TIPO[tipo]}</dd>
+            </div>
+          ))}
+        </dl>
+        <p>
+          O tipo sai da descrição oficial da votação. Quando nenhuma regra reconhece o texto, a votação fica como
+          “{ROTULO_TIPO.decisao}”: o filtro padrão do Congresso nunca esconde o que não reconhece.
+        </p>
+        <h3>Temas</h3>
+        <p>
+          Os temas saem da ementa da proposição (o resumo oficial). Uma votação entra num tema quando a ementa cita uma
+          das palavras abaixo, inteira ou no começo de outra (“hospita” acha hospital e hospitalar). Uma votação pode ter
+          vários temas; a que não cita nenhuma palavra fica em “Outros assuntos”. Achou um tema errado?{' '}
+          <a href={`${REPOSITORIO}/issues`}>Avise no repositório</a>.
+        </p>
+        {TEMAS.map((tema) => (
+          <details key={tema.id} className="tema-palavras">
+            <summary>{tema.nome}</summary>
+            <p>
+              {tema.palavras.map(descreverPalavra).join(', ')}
+            </p>
+          </details>
+        ))}
       </section>
 
       <Legenda aberta />

@@ -3,6 +3,7 @@
  * o app não reinterpreta votos, só mostra o que a coleta normalizou.
  */
 import type { Casa, Parlamentar, Votacao, Voto } from '@acompanhe/pipeline/tipos';
+import type { IdTema, OUTROS_ASSUNTOS, TipoDeVotacao } from '@acompanhe/pipeline/classificacao';
 
 export type { Casa, Parlamentar, Votacao, Voto };
 
@@ -35,6 +36,25 @@ export interface DetalheDaVotacao {
   votacao: Votacao;
   /** Em ordem alfabética do nome. */
   votos: VotoComParlamentar[];
+  /**
+   * Todas as votações da mesma proposição na mesma casa (inclusive esta), da mais antiga para a
+   * mais recente: urgência, texto, destaques, redação final. Vazia quando não há proposição.
+   */
+  daMesmaProposicao: Votacao[];
+}
+
+/**
+ * Filtros da lista de votações. As regras de tipo e de tema são as de
+ * `@acompanhe/pipeline/classificacao`, iguais para todas as fontes de dados.
+ */
+export interface FiltroDeVotacoes {
+  casa?: Casa;
+  /** Sem esta opção, todos os tipos. */
+  tipos?: readonly TipoDeVotacao[];
+  /** Um tema, ou `outros` para as votações sem tema reconhecido. */
+  tema?: IdTema | typeof OUTROS_ASSUNTOS;
+  /** Número ou palavras da proposição, da ementa ou da descrição; sem diferenciar acento e maiúscula. */
+  busca?: string;
 }
 
 /** Uma votação da casa do parlamentar e o registro dele nela (`null` = a fonte não traz registro). */
@@ -66,6 +86,7 @@ export interface FonteDeDados {
   votosDoParlamentar(parlamentarId: string, opcoes?: { limite?: number }): Promise<PaginaDeVotos>;
   /** Todas as votações da casa do parlamentar, da mais antiga para a mais recente, com o registro dele. */
   registrosDoParlamentar(parlamentarId: string): Promise<RegistroNaVotacao[]>;
-  listarVotacoes(opcoes?: { casa?: Casa; limite?: number }): Promise<PaginaDeVotacoes>;
+  /** Mais recentes primeiro; `deslocamento` pula as primeiras (paginação). */
+  listarVotacoes(opcoes?: FiltroDeVotacoes & { limite?: number; deslocamento?: number }): Promise<PaginaDeVotacoes>;
   buscarVotacao(casa: Casa, idCasa: string): Promise<DetalheDaVotacao | null>;
 }

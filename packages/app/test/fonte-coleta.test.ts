@@ -130,6 +130,65 @@ describe('criarFonteDaColeta', () => {
   });
 });
 
+describe('filtros da lista de votações e votações da mesma proposição', () => {
+  const pl = (numero: string, ementa: string | null) => ({ sigla: 'PL', numero, ano: 2026, ementa, idCasa: null, url: null });
+  const fonte = criarFonteDaColeta(
+    coleta({
+      votacoes: [
+        votacao('camara:1-1', '2026-10-01', { descricao: 'Aprovado o Requerimento de Urgência (Art. 155 do RICD).', proposicao: pl('2.338', 'Dispõe sobre o uso de inteligência artificial.') }),
+        votacao('camara:1-2', '2026-10-01', { dataHora: '2026-10-01T18:00:00', descricao: 'Aprovado o Projeto de Lei nº 2.338, de 2026.', proposicao: pl('2.338', 'Dispõe sobre o uso de inteligência artificial.') }),
+        votacao('camara:1-3', '2026-10-02', { descricao: 'Aprovada a Redação Final.', proposicao: pl('2.338', 'Dispõe sobre o uso de inteligência artificial.') }),
+        votacao('camara:2-1', '2026-10-03', { descricao: 'Aprovado o Projeto de Lei nº 10, de 2026.', proposicao: pl('10', 'Cria vagas em escolas públicas.') }),
+        votacao('camara:3-1', '2026-10-04', { descricao: 'Alteração do Regime de Tramitação desta proposição.', proposicao: null, nominal: false, placar: null }),
+        votacao('senado:9', '2026-10-05', {
+          descricao: 'Votação nominal da Mensagem nº 46, de 2025.',
+          secreta: true,
+          proposicao: { sigla: 'MSF', numero: '46', ano: 2025, ementa: 'Submete à apreciação do Senado Federal o nome do Senhor Fulano.', idCasa: null, url: null },
+        }),
+        votacao('senado:10', '2026-10-06', { descricao: 'Votação nominal do Projeto de Lei nº 2.338, de 2026.', proposicao: pl('2.338', 'Dispõe sobre o uso de inteligência artificial.') }),
+      ],
+    }),
+    origem,
+  );
+  const ids = async (filtro: Parameters<typeof fonte.listarVotacoes>[0]) => (await fonte.listarVotacoes(filtro)).itens.map((v) => v.id);
+
+  it('filtra por tipo: o padrão do site deixa de fora pedidos e procedimentos', async () => {
+    expect(await ids({ tipos: ['decisao', 'autoridade'] })).toEqual(['senado:10', 'senado:9', 'camara:2-1', 'camara:1-2']);
+    expect(await ids({ tipos: ['procedimento'] })).toEqual(['camara:3-1', 'camara:1-3', 'camara:1-1']);
+    expect(await ids({ tipos: ['autoridade'] })).toEqual(['senado:9']);
+  });
+
+  it('filtra por tema, inclusive "outros" (sem tema reconhecido)', async () => {
+    expect(await ids({ tema: 'educacao' })).toEqual(['camara:2-1']);
+    expect(await ids({ tema: 'tecnologia', casa: 'camara' })).toEqual(['camara:1-3', 'camara:1-2', 'camara:1-1']);
+    expect(await ids({ tema: 'outros' })).toEqual(['senado:9', 'camara:3-1']);
+  });
+
+  it('busca por número (com ou sem o ponto dos milhares) e por palavra, sem acento', async () => {
+    expect(await ids({ busca: 'PL 2338', casa: 'senado' })).toEqual(['senado:10']);
+    expect(await ids({ busca: '2.338/2026', tipos: ['decisao'], casa: 'camara' })).toEqual(['camara:1-2']);
+    expect(await ids({ busca: 'ESCOLA' })).toEqual(['camara:2-1']);
+    expect(await ids({ busca: 'inteligencia artificial', tipos: ['decisao'] })).toEqual(['senado:10', 'camara:1-2']);
+    expect(await ids({ busca: 'x' })).toHaveLength(7); // curta demais: não filtra
+  });
+
+  it('pagina com deslocamento e informa o total do filtro', async () => {
+    const segunda = await fonte.listarVotacoes({ limite: 3, deslocamento: 3 });
+    expect(segunda.itens.map((v) => v.id)).toEqual(['camara:2-1', 'camara:1-3', 'camara:1-2']);
+    expect(segunda.total).toBe(7);
+    expect((await fonte.listarVotacoes({ limite: 3, deslocamento: 9 })).itens).toEqual([]);
+    await expect(fonte.listarVotacoes({ deslocamento: -1 })).rejects.toThrow(RangeError);
+    await expect(fonte.listarVotacoes({ deslocamento: 1.5 })).rejects.toThrow(RangeError);
+  });
+
+  it('detalhe: as votações da mesma proposição na mesma casa, da mais antiga para a mais recente', async () => {
+    const detalhe = await fonte.buscarVotacao('camara', '1-2');
+    expect(detalhe?.daMesmaProposicao.map((v) => v.id)).toEqual(['camara:1-1', 'camara:1-2', 'camara:1-3']);
+    expect((await fonte.buscarVotacao('camara', '2-1'))?.daMesmaProposicao.map((v) => v.id)).toEqual(['camara:2-1']);
+    expect((await fonte.buscarVotacao('camara', '3-1'))?.daMesmaProposicao).toEqual([]);
+  });
+});
+
 describe('compararMaisRecentePrimeiro', () => {
   it('desempata pelo id quando data e hora são iguais, para a ordem nunca variar', () => {
     const a = { votacao: votacao('camara:1-1', '2026-10-01'), voto: voto('camara:1-1', 'camara:1') };
