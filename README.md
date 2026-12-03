@@ -75,10 +75,15 @@ npm run site          # http://localhost:3000 com os dados de exemplo (fictício
 npm run votacoes -- --de 2026-06-01 --ate 2026-06-30
 DADOS_ARQUIVO="$PWD/packages/pipeline/dados/votacoes_2026-06-01_2026-06-30.json" npm run site
 
+# Com o banco (Supabase): só a URL do projeto e a chave PUBLICÁVEL (Settings → API Keys, sb_publishable_…)
+SUPABASE_URL="https://<projeto>.supabase.co" SUPABASE_PUBLISHABLE_KEY="sb_publishable_…" npm run site
+
 npm run site:build    # build de produção (o CI também roda)
 ```
 
-- O site lê por uma interface única (`src/fontes/modelo.ts`). Hoje há a fonte do arquivo da coleta; a do Supabase entra como outra implementação, sem mexer nas páginas.
+- O site lê por uma interface única (`src/fontes/modelo.ts`) e escolhe a fonte pelo ambiente, nesta ordem: `DADOS_ARQUIVO` (arquivo da coleta), `SUPABASE_URL` + `SUPABASE_PUBLISHABLE_KEY` (banco) ou, sem nada, os dados de exemplo.
+- A fonte do Supabase (`src/fontes/supabase.ts`) lê pela Data API só com a chave publicável; chave secreta (`sb_secret_…` ou JWT `service_role`) é recusada na partida, e a mensagem nunca a repete. Parlamentares e votações ficam em memória por 5 minutos, com as mesmas regras de validação, tipo e tema da fonte do arquivo; os votos vêm sob demanda. Se a atualização falha, o site segue com os dados que já tinha.
+- Atenção: páginas estáticas (início e "Sobre") são geradas no build; a atualização sem novo deploy é um item do `ROADMAP.md`.
 - O arquivo é validado inteiro ao abrir, e todo link precisa ser http(s). Arquivo errado gera erro claro com o caminho e o campo.
 - No build de produção, a página inicial é gerada no build: defina `DADOS_ARQUIVO` também no `npm run site:build`.
 - Mesmos rótulos e o mesmo estilo de "carimbo" para todo voto, de qualquer parlamentar (regra de neutralidade); a legenda explica cada registro.
