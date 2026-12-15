@@ -62,4 +62,26 @@ describe('relatório da coleta', () => {
   it('sem avisos, o resumo diz isso', () => {
     expect(resumoMarkdown(coletaSenado(), { de: 'a', ate: 'b', arquivo: 'c' })).toMatch(/Nenhum aviso\.\n$/);
   });
+
+  it('neutraliza injeção de tabela, links e URLs inseguras no resumo Markdown', () => {
+    const injecao = 'ELEITO | [inert-marker](https://example.invalid)';
+    const coleta = coletaSenado();
+    coleta.votacoes.push(
+      { ...coleta.votacoes[0]!, id: injecao, urlApi: 'https://legis.senado.leg.br/v/(1)|2' },
+      { ...coleta.votacoes[0]!, id: 'senado:insegura', urlApi: 'javascript:alert(1)' },
+    );
+    coleta.avisos.push(
+      aviso('placar_divergente', injecao, injecao),
+      aviso('votos_indisponiveis', 'senado:insegura', 'sem link ativo'),
+    );
+    const md = resumoMarkdown(coleta, { de: '2026-06-01', ate: '2026-06-30', arquivo: injecao }, 1);
+    expect(md).not.toContain('[inert-marker](https://example.invalid)');
+    expect(md).toContain('(https://legis.senado.leg.br/v/%281%29%7C2)');
+    const linha = md.split('\n').find((l) => l.startsWith('| placar_divergente |'));
+    expect(linha?.replace(/\\\|/g, '').split('|')).toHaveLength(5); // 3 colunas => 4 pipes delimitadores
+
+    const mdTodos = resumoMarkdown(coleta, { de: '2026-06-01', ate: '2026-06-30', arquivo: 'dados/x.json' });
+    expect(mdTodos).not.toContain('javascript:');
+    expect(mdTodos).toContain('| votos_indisponiveis | senado:insegura | sem link ativo |');
+  });
 });

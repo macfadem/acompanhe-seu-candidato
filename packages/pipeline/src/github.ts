@@ -37,3 +37,38 @@ export function urlExecucao(env: NodeJS.ProcessEnv = process.env): string | null
   const { GITHUB_SERVER_URL: servidor, GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: id } = env;
   return servidor && repo && id ? `${servidor}/${repo}/actions/runs/${id}` : null;
 }
+
+const escaparSintaxeMarkdown = (texto: string): string =>
+  texto
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\\[\]()!`*_~|]/g, '\\$&');
+
+/** Escapa texto externo para uso inline em Markdown (listas, parágrafos e rótulos de link). */
+export function escaparMarkdown(texto: string): string {
+  return escaparSintaxeMarkdown(texto).replace(/\r?\n|\r/g, ' ');
+}
+
+/** Escapa texto externo para células de tabela Markdown (quebras de linha viram `<br>`). */
+export function celulaMarkdown(texto: string): string {
+  return escaparSintaxeMarkdown(texto).replace(/\r?\n|\r/g, '<br>');
+}
+
+/**
+ * Monta um link Markdown seguro. Só aceita URLs `http:` ou `https:`, codifica parênteses e pipes
+ * para impedir quebra de link ou tabela, e devolve só o rótulo escapado se a URL for inválida.
+ */
+export function linkMarkdown(rotulo: string, url: string | null | undefined): string {
+  const texto = escaparMarkdown(rotulo);
+  if (!url) return texto;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return texto;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return texto;
+  const destino = parsed.href.replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/\|/g, '%7C');
+  return `[${texto}](${destino})`;
+}

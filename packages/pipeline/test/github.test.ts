@@ -2,7 +2,15 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { anotacao, escreverResumoExecucao, noGithubActions, urlExecucao } from '../src/github.js';
+import {
+  anotacao,
+  celulaMarkdown,
+  escaparMarkdown,
+  escreverResumoExecucao,
+  linkMarkdown,
+  noGithubActions,
+  urlExecucao,
+} from '../src/github.js';
 import {
   type Alvo,
   anotacoesSpike,
@@ -37,6 +45,26 @@ describe('comandos do GitHub Actions', () => {
     expect(
       urlExecucao({ GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '42' }),
     ).toBe('https://github.com/o/r/actions/runs/42');
+  });
+
+  it('escapa texto inline e células Markdown sem deixar pipes, links, HTML ou quebras de linha ativos', () => {
+    const entrada = 'a & <b> | \\ [txt](https://x.invalid) ![img](u) `c` *e* _u_ ~t~\r\nlinha2\nlinha3';
+    expect(escaparMarkdown(entrada)).toBe(
+      'a &amp; &lt;b&gt; \\| \\\\ \\[txt\\]\\(https://x.invalid\\) \\!\\[img\\]\\(u\\) \\`c\\` \\*e\\* \\_u\\_ \\~t\\~ linha2 linha3',
+    );
+    expect(celulaMarkdown(entrada)).toBe(
+      'a &amp; &lt;b&gt; \\| \\\\ \\[txt\\]\\(https://x.invalid\\) \\!\\[img\\]\\(u\\) \\`c\\` \\*e\\* \\_u\\_ \\~t\\~<br>linha2<br>linha3',
+    );
+  });
+
+  it('monta links Markdown só para http/https, codificando parênteses e pipes na URL', () => {
+    expect(linkMarkdown('v1', 'https://example.com/a(b)|c')).toBe('[v1](https://example.com/a%28b%29%7Cc)');
+    expect(linkMarkdown('http ok', 'http://example.com/x')).toBe('[http ok](http://example.com/x)');
+    expect(linkMarkdown('a | [b]', 'https://example.com/x')).toBe('[a \\| \\[b\\]](https://example.com/x)');
+    expect(linkMarkdown('perigoso', 'javascript:alert(1)')).toBe('perigoso');
+    expect(linkMarkdown('dados', 'data:text/html,<script>')).toBe('dados');
+    expect(linkMarkdown('quebrado', 'não é url')).toBe('quebrado');
+    expect(linkMarkdown('vazio', null)).toBe('vazio');
   });
 });
 
@@ -95,6 +123,27 @@ describe('spike no Actions: cobertura e anotações', () => {
     expect(instrucoes).toContain('[página desta execução](https://github.com/o/r/actions/runs/42)');
     expect(instrucoes).toContain('gh run download 42 -n spike-noticias');
     expect(instrucoesDownload(null, 'spike-noticias')).toContain('<id-da-execução>');
+  });
+
+  it('neutraliza injeção de tabela e link no resumo e nas instruções de download do spike', () => {
+    const injecao = 'ELEITO | [inert-marker](https://example.invalid)';
+    const maliciosos: ResultadoAlvo[] = [
+      {
+        alvo: alvo('parlamentar', injecao),
+        materias: [materia(injecao, 1)],
+        erro: `${injecao}\nsegunda linha`,
+      },
+    ];
+    const resumo = paraResumo(maliciosos, { arquivo: injecao, semente: 1, geradoEm: '2026-10-07' });
+    expect(resumo).not.toContain('[inert-marker](https://example.invalid)');
+    const linhaTabela = resumo.split('\n').find((l) => l.includes('inert-marker') && l.startsWith('|'));
+    expect(linhaTabela).toBeDefined();
+    expect(linhaTabela?.replace(/\\\|/g, '').split('|')).toHaveLength(6); // 4 colunas => 5 pipes delimitadores
+
+    const instrucoesInseguras = instrucoesDownload('javascript:alert(1)', injecao);
+    expect(instrucoesInseguras).not.toContain('javascript:');
+    expect(instrucoesInseguras).not.toContain('[inert-marker](https://example.invalid)');
+    expect(instrucoesInseguras).toContain('<id-da-execução>');
   });
 
   it('com prazo, para de consultar e registra os alvos que sobraram', async () => {

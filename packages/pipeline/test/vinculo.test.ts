@@ -236,8 +236,29 @@ describe('casamento por nome civil + UF', () => {
     const md = resumoVinculos(candidatos, casar(candidatos, await listas()));
     expect(md).toContain('| Deputado federal | 2 | 1 | 0 | 1 | 1 |');
     expect(md).toContain('| Senador | 1 | 0 | 1 | 0 | 0 |');
-    expect(md).toContain('Bruno do Povo (PXB-MG), Câmara 1002');
+    expect(md).toContain('Bruno do Povo \\(PXB-MG\\), Câmara 1002');
     expect(md).toContain('Fontes: TSE');
+  });
+
+  it('escapa pipes e links em sugestões e ajustes manuais sem candidato no resumo', () => {
+    const injecao = 'ELEITO | [inert-marker](https://example.invalid)';
+    const md = resumoVinculos(candidatos, {
+      vinculos: [],
+      sugestoes: [
+        {
+          sqCandidato: injecao,
+          parlamentarId: 'camara:1',
+          motivo: 'nome_urna_uf',
+          candidato: injecao,
+          parlamentar: injecao,
+        },
+      ],
+      manuaisSemCandidato: [injecao],
+    });
+    expect(md).not.toContain('[inert-marker](https://example.invalid)');
+    const linha = md.split('\n').find((l) => l.includes('inert-marker') && l.startsWith('|'));
+    expect(linha).toBeDefined();
+    expect(linha?.replace(/\\\|/g, '').split('|')).toHaveLength(6); // 4 colunas => 5 pipes delimitadores
   });
 });
 

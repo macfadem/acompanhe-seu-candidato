@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { somarDias } from '../datas.js';
-import { anotacao } from '../github.js';
+import { anotacao, celulaMarkdown, escaparMarkdown, linkMarkdown } from '../github.js';
 import { type ClienteHttp, ErroHttp } from '../http.js';
 import type { Parlamentar, Votacao } from '../tipos.js';
 import { validar } from '../validar.js';
@@ -240,15 +240,18 @@ export function paraResumo(
   const principais = c.veiculos.slice(0, 15);
 
   linhas.push('# Spike de notícias — GDELT', '');
-  linhas.push(`Gerado em ${meta.geradoEm} a partir de \`${meta.arquivo}\` (semente ${meta.semente}).`, '');
+  linhas.push(`Gerado em ${escaparMarkdown(meta.geradoEm)} a partir de \`${escaparMarkdown(meta.arquivo)}\` (semente ${meta.semente}).`, '');
   linhas.push('## Resultado bruto (antes da revisão manual)', '');
   linhas.push(`- Parlamentares com pelo menos 1 matéria: ${c.parlamentares.com} de ${c.parlamentares.total} (${pct(c.parlamentares.com, c.parlamentares.total)})`);
   linhas.push(`- Votações com pelo menos 1 matéria citando o número: ${c.votacoes.com} de ${c.votacoes.total} (${pct(c.votacoes.com, c.votacoes.total)})`);
   linhas.push(`- Consultas com erro: ${c.erros}`);
-  linhas.push(`- Veículos distintos: ${c.veiculos.length}${principais.length ? ` — mais frequentes: ${principais.map(([v, n]) => `${v} (${n})`).join(', ')}` : ''}`, '');
+  linhas.push(
+    `- Veículos distintos: ${c.veiculos.length}${principais.length ? ` — mais frequentes: ${principais.map(([v, n]) => `${escaparMarkdown(v)} (${n})`).join(', ')}` : ''}`,
+    '',
+  );
   linhas.push('## Por alvo', '', '| Alvo | Matérias | Veículos | Erro |', '|---|---|---|---|');
   for (const r of resultados) {
-    linhas.push(`| ${r.alvo.rotulo.replace(/\|/g, '\\|')} | ${r.materias.length} | ${veiculosDistintos(r)} | ${r.erro ?? ''} |`);
+    linhas.push(`| ${celulaMarkdown(r.alvo.rotulo)} | ${r.materias.length} | ${veiculosDistintos(r)} | ${r.erro ? celulaMarkdown(r.erro) : ''} |`);
   }
   linhas.push('', '## Como avaliar', '');
   linhas.push('1. Abra o CSV e preencha, em cada linha, `relevante` (s/n) e `homonimo` (s/n).');
@@ -294,13 +297,26 @@ export function anotacoesSpike(resultados: readonly ResultadoAlvo[]): string[] {
 
 /** Como baixar a planilha, para o fim do resumo da execução. */
 export function instrucoesDownload(urlDaExecucao: string | null, artefato: string): string {
-  const onde = urlDaExecucao ? `[página desta execução](${urlDaExecucao})` : 'página desta execução';
+  const onde = linkMarkdown('página desta execução', urlDaExecucao);
+  const artefatoSeguro = escaparMarkdown(artefato);
+  let idExecucao = '<id-da-execução>';
+  if (urlDaExecucao) {
+    try {
+      const parsed = new URL(urlDaExecucao);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        const segmento = parsed.pathname.split('/').filter(Boolean).pop();
+        if (segmento) idExecucao = escaparMarkdown(segmento);
+      }
+    } catch {
+      // URL inválida: mantém o placeholder
+    }
+  }
   return [
     '## Como baixar a planilha',
     '',
-    `1. Na ${onde}, role até **Artifacts** e baixe \`${artefato}\` (um .zip com o CSV e este resumo; fica guardado por 30 dias).`,
+    `1. Na ${onde}, role até **Artifacts** e baixe \`${artefatoSeguro}\` (um .zip com o CSV e este resumo; fica guardado por 30 dias).`,
     '2. O CSV usa ";" e vem com BOM: abre direto no Excel em português. No Google Planilhas: Arquivo → Importar → separador "Ponto e vírgula".',
-    `3. Pelo terminal: \`gh run download ${urlDaExecucao?.split('/').pop() ?? '<id-da-execução>'} -n ${artefato} -R macfadem/acompanhe-seu-candidato\`.`,
+    `3. Pelo terminal: \`gh run download ${idExecucao} -n ${artefatoSeguro} -R macfadem/acompanhe-seu-candidato\`.`,
     '',
   ].join('\n');
 }

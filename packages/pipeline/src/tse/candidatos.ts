@@ -10,6 +10,7 @@
  *
  * Fonte: TSE — Portal de Dados Abertos (CC-BY).
  */
+import { celulaMarkdown, escaparMarkdown } from '../github.js';
 import { ErroFormato } from '../validar.js';
 import { linhasCsv } from './csv.js';
 
@@ -242,7 +243,7 @@ export function resumoCandidatos(leitura: LeituraCandidatos): string {
   );
   for (const cargo of ['deputado_federal', 'senador'] as const) {
     linhas.push(`### ${NOME_CARGO[cargo]}`, '', '| Situação da totalização | Candidaturas |', '|---|---|');
-    for (const [situacao, n] of contarPorSituacao(candidatos, cargo)) linhas.push(`| ${situacao} | ${n} |`);
+    for (const [situacao, n] of contarPorSituacao(candidatos, cargo)) linhas.push(`| ${celulaMarkdown(situacao)} | ${n} |`);
     linhas.push('');
   }
   const ufs = [...new Set(candidatos.map((c) => c.uf))].sort();
@@ -253,11 +254,11 @@ export function resumoCandidatos(leitura: LeituraCandidatos): string {
       const eleitos = doCargo.filter((c) => c.cdSituacaoTotalizacao !== null && ELEITO.has(c.cdSituacaoTotalizacao)).length;
       return `${eleitos} / ${doCargo.length}`;
     };
-    linhas.push(`| ${uf} | ${celula('deputado_federal')} | ${celula('senador')} |`);
+    linhas.push(`| ${celulaMarkdown(uf)} | ${celula('deputado_federal')} | ${celula('senador')} |`);
   }
   linhas.push('');
   if (leitura.avisos.length > 0) {
-    linhas.push('### Avisos', '', ...leitura.avisos.map((a) => `- \`${a.tipo}\`: ${a.detalhe}`), '');
+    linhas.push('### Avisos', '', ...leitura.avisos.map((a) => `- \`${a.tipo}\`: ${escaparMarkdown(a.detalhe)}`), '');
   }
   linhas.push(`_${FONTE_TSE}._`, '');
   return linhas.join('\n');

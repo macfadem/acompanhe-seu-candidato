@@ -124,11 +124,26 @@ describe('candidatos do TSE (guiado pelo cabeçalho)', () => {
   it('resumo para a página da execução: só contagens, com a fonte', () => {
     const md = resumoCandidatos(lerCandidatos(texto));
     expect(md).toContain('| ELEITO POR QP | 1 |');
-    expect(md).toContain('| sem totalização (#NULO) | 1 |');
+    expect(md).toContain('| sem totalização \\(#NULO\\) | 1 |');
     expect(md).toContain('| MG | 2 / 3 | 1 / 1 |');
     expect(md).toContain('| SP | 0 / 2 | 0 / 1 |');
     expect(md).toContain('Fonte: TSE');
     expect(md).not.toContain('ANA FICTÍCIA'); // nenhum nome no resumo
+  });
+
+  it('escapa pipes, links e quebras de linha em situações e avisos no resumo', () => {
+    const injecao = 'ELEITO | [inert-marker](https://example.invalid)';
+    const linhas = [...linhasCsv(texto)];
+    const cab = linhas[0]!;
+    const modificada = [...linhas[1]!];
+    modificada[cab.indexOf('DS_SIT_TOT_TURNO')] = injecao;
+    const leitura = lerCandidatos(serializar([cab, modificada]));
+    const md = resumoCandidatos(leitura);
+
+    expect(md).not.toContain(`| ${injecao} | 1 |`);
+    expect(md).not.toContain('[inert-marker](https://example.invalid)');
+    expect(md).toContain('| ELEITO \\| \\[inert-marker\\]\\(https://example.invalid\\) | 1 |');
+    expect(leitura.candidatos[0]?.situacaoTotalizacao).toBe(injecao); // dado bruto preservado
   });
 });
 
