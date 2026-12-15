@@ -65,6 +65,54 @@ describe.skipIf(!URL_TESTE)('Postgres de verdade (pg)', () => {
     expect(await aplicarMigracoes(db, migracoes)).toEqual([]);
   });
 
+  it('serializa duas chamadas concorrentes de aplicarMigracoes com trava consultiva', async () => {
+    const db2 = await conectar(lerConfigConexao({ SUPABASE_DB_URL: URL_TESTE }));
+    try {
+      const pendentes = [
+        {
+          versao: '20990101000001',
+          nome: 'teste_concorrencia',
+          sql: `
+            select pg_sleep(0.15);
+            create table public.teste_concorrencia (id int primary key);
+          `,
+        },
+      ];
+      const [r1, r2] = await Promise.all([aplicarMigracoes(db, pendentes), aplicarMigracoes(db2, pendentes)]);
+      expect([r1.length, r2.length].sort((a, b) => a - b)).toEqual([0, 1]);
+      expect([...r1, ...r2]).toEqual(['20990101000001_teste_concorrencia']);
+
+      const { rows } = await db.query("select to_regclass('public.teste_concorrencia')::text as t");
+      expect((rows[0] as { t: string | null }).t).toBe('teste_concorrencia');
+    } finally {
+      await db.query('drop table if exists public.teste_concorrencia');
+      await db.query("delete from supabase_migrations.schema_migrations where version = '20990101000001'");
+      await db2.fechar();
+    }
+  });
+
+  it('aplica migração com -- no-transaction e CREATE INDEX CONCURRENTLY', async () => {
+    const migracao = [
+      {
+        versao: '20990101000002',
+        nome: 'indice_concorrente',
+        sql: `-- no-transaction\ncreate index concurrently votacao_orgao_teste_idx on public.votacao (orgao);`,
+      },
+    ];
+    try {
+      expect(await aplicarMigracoes(db, migracao)).toEqual(['20990101000002_indice_concorrente']);
+      const { rows: idx } = await db.query("select to_regclass('public.votacao_orgao_teste_idx')::text as i");
+      expect((idx[0] as { i: string | null }).i).toBe('votacao_orgao_teste_idx');
+      const { rows: hist } = await db.query(
+        "select version from supabase_migrations.schema_migrations where version = '20990101000002'",
+      );
+      expect(hist).toEqual([{ version: '20990101000002' }]);
+    } finally {
+      await db.query('drop index if exists public.votacao_orgao_teste_idx');
+      await db.query("delete from supabase_migrations.schema_migrations where version = '20990101000002'");
+    }
+  });
+
   it('grava numa transação, repete sem duplicar e desfaz tudo se algo falha', async () => {
     const primeira = await gravarColeta(db, coletaSenado());
     expect(primeira).toMatchObject({ parlamentares: 81, votacoesNovas: 3, votos: 243 });
