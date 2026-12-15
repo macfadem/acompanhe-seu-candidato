@@ -258,13 +258,25 @@ async function buscarOuNulo<S extends z.ZodType>(
   }
 }
 
-async function coletarVotacaoCamara(cliente: ClienteHttp, item: VotacaoItemCamara): Promise<Coleta> {
+async function coletarVotacaoCamara(
+  cliente: ClienteHttp,
+  item: VotacaoItemCamara,
+  limitar: ReturnType<typeof limitador>,
+): Promise<Coleta> {
   const votacaoId = `camara:${item.id}`;
   try {
     const avisos: Aviso[] = [];
-    const votos = await buscarOuNulo(cliente, urlVotosCamara(item.id), RespostaVotosCamara, `votos ${item.id}`);
+    const [resVotos, resDetalhe] = await Promise.allSettled([
+      limitar(() => buscarOuNulo(cliente, urlVotosCamara(item.id), RespostaVotosCamara, `votos ${item.id}`)),
+      limitar(() => buscarOuNulo(cliente, urlVotacaoCamara(item.id), RespostaDetalheCamara, `votação ${item.id}`)),
+    ]);
+    if (resVotos.status === 'rejected' && resVotos.reason instanceof ErroFormato) throw resVotos.reason;
+    if (resDetalhe.status === 'rejected' && resDetalhe.reason instanceof ErroFormato) throw resDetalhe.reason;
+    if (resVotos.status === 'rejected') throw resVotos.reason;
+    if (resDetalhe.status === 'rejected') throw resDetalhe.reason;
+    const votos = resVotos.value;
     if (!votos) avisos.push({ tipo: 'votos_indisponiveis', votacaoId, detalhe: 'HTTP 404 em /votos' });
-    const detalhe = await buscarOuNulo(cliente, urlVotacaoCamara(item.id), RespostaDetalheCamara, `votação ${item.id}`);
+    const detalhe = resDetalhe.value;
     const coleta = normalizarVotacaoCamara(item, detalhe?.dados ?? null, votos?.dados ?? []);
     coleta.avisos.unshift(...avisos);
     return coleta;
@@ -285,6 +297,6 @@ async function coletarVotacaoCamara(cliente: ClienteHttp, item: VotacaoItemCamar
 export async function coletarCamara(cliente: ClienteHttp, de: string, ate: string, concorrencia = 3): Promise<Coleta> {
   const itens = await listarVotacoesPlenarioCamara(cliente, de, ate);
   const limitar = limitador(concorrencia);
-  const partes = await Promise.all(itens.map((item) => limitar(() => coletarVotacaoCamara(cliente, item))));
+  const partes = await Promise.all(itens.map((item) => coletarVotacaoCamara(cliente, item, limitar)));
   return juntarColetas(...partes);
 }
