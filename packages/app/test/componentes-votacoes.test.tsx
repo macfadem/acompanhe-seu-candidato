@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Etiquetas } from '../src/componentes/Etiquetas';
 import { ListaDeVotacoes } from '../src/componentes/ListaDeVotacoes';
 import { Paginacao } from '../src/componentes/Paginacao';
+import { TabelaRolavel } from '../src/componentes/TabelaRolavel';
 import { VotacoesDaProposicao } from '../src/componentes/VotacoesDaProposicao';
 import { VotosPorPartido } from '../src/componentes/VotosPorPartido';
 import { parlamentar, votacao, voto } from './apoio';
@@ -57,8 +58,41 @@ describe('VotosPorPartido', () => {
     expect(html).not.toContain('>Não<');
   });
 
+  it('envolve a tabela em contêiner focável com role="group" e sem role="region"', () => {
+    const html = renderToStaticMarkup(
+      <VotosPorPartido
+        votacao={{ secreta: false }}
+        votos={[{ voto: voto('camara:9-1', 'camara:1', { partido: 'PEX' }), parlamentar: ana }]}
+      />,
+    );
+    expect(html).toContain('class="rolagem"');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('role="group"');
+    expect(html).toContain('aria-label="Registros de cada partido nesta votação"');
+    expect(html).not.toContain('role="region"');
+  });
+
   it('sem votos, não desenha tabela', () => {
     expect(renderToStaticMarkup(<VotosPorPartido votacao={{ secreta: false }} votos={[]} />)).toBe('');
+  });
+});
+
+describe('TabelaRolavel', () => {
+  it('renderiza contêiner .rolagem focável por teclado com grupo nomeado', () => {
+    const html = renderToStaticMarkup(
+      <TabelaRolavel rotulo="Tabela de exemplo">
+        <table>
+          <tbody>
+            <tr>
+              <td>Dado</td>
+            </tr>
+          </tbody>
+        </table>
+      </TabelaRolavel>,
+    );
+    expect(html).toBe(
+      '<div class="rolagem" tabindex="0" role="group" aria-label="Tabela de exemplo"><table><tbody><tr><td>Dado</td></tr></tbody></table></div>',
+    );
   });
 });
 
