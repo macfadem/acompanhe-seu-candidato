@@ -178,8 +178,11 @@ export async function executarSpike(
 
 // --- Saídas ---
 
+const INICIO_FORMULA = /^\s*[=+\-@\t\r]/;
+
 function celula(valor: string | null): string {
-  const texto = valor ?? '';
+  const bruto = valor ?? '';
+  const texto = INICIO_FORMULA.test(bruto) ? `'${bruto}` : bruto;
   return /[;"\n\r]/.test(texto) ? `"${texto.replace(/"/g, '""')}"` : texto;
 }
 
