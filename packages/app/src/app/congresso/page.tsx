@@ -25,11 +25,11 @@ export default async function PaginaDoCongresso({ searchParams }: Props) {
 
   const [pagina, comTudo, camara, senado] = await Promise.all([
     fonte.listarVotacoes({ ...recorte, tipos, limite: POR_PAGINA, deslocamento: (filtros.pagina - 1) * POR_PAGINA }),
-    fonte.listarVotacoes({ ...recorte, limite: 1 }),
+    tipos ? fonte.listarVotacoes({ ...recorte, limite: 1 }) : null,
     fonte.listarVotacoes({ casa: 'camara', limite: 1 }),
     fonte.listarVotacoes({ casa: 'senado', limite: 1 }),
   ]);
-  const escondidas = comTudo.total - pagina.total;
+  const escondidas = comTudo ? comTudo.total - pagina.total : 0;
   const paginas = Math.max(1, Math.ceil(pagina.total / POR_PAGINA));
 
   return (
