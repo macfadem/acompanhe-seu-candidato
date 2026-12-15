@@ -19,8 +19,8 @@ export function Busca({ acao, valor = '', rotulo, erro, manter = [] }: Props) {
 
   return (
     <form action={acao} method="get" role="search" className="busca" noValidate>
-      {manter.map((campo, i) => (
-        <input key={`${campo.nome}-${i}`} type="hidden" name={campo.nome} value={campo.valor} />
+      {manter.map((campo) => (
+        <input key={`${campo.nome}-${campo.valor}`} type="hidden" name={campo.nome} value={campo.valor} />
       ))}
       <label htmlFor={idCampo}>{rotulo}</label>
       <div className="busca-linha">

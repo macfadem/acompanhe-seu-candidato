@@ -42,6 +42,7 @@ jobs:
       - run: npm ci
       - name: Auditoria de dependências
         run: npm audit --audit-level=high
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm test
         env:
@@ -50,6 +51,10 @@ jobs:
       # O site compila de verdade (Turbopack), com os dados de exemplo.
       - name: Build do site
         run: npm run build -w @acompanhe/app
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+      - name: Smoke test HTTP das rotas
+        run: npm run smoke -w @acompanhe/app
         env:
           NEXT_TELEMETRY_DISABLED: '1'
       # Prova, na página da execução, que a integração rodou: os testes deixam dados no banco do serviço.
