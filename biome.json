@@ -6,7 +6,7 @@
 		"useIgnoreFile": true
 	},
 	"files": {
-		"includes": ["packages/**", "!packages/app/.next/**", "!**/*.svg"]
+		"includes": ["packages/**", "!packages/app/.next/**", "!packages/*/dist/**", "!**/*.svg"]
 	},
 	"linter": {
 		"enabled": true,

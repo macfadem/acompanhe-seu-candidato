@@ -9,10 +9,10 @@
  * parlamentar ou os de uma votação.
  */
 import { lerTextoLimitado, MAX_BYTES_PADRAO } from '@acompanhe/pipeline/http';
-import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
+import { LinhaParlamentar, LinhaVotacao, LinhaVoto } from '@acompanhe/pipeline/linhas';
 import { z } from 'zod';
 import { compararMaisRecentePrimeiro, criarFonteDaColeta } from './coleta';
-import { casa, data, link, resultado, type ColetaLida } from './formato';
+import { link, type ColetaLida } from './formato';
 import type {
   DetalheDaVotacao,
   FonteDeDados,
@@ -75,67 +75,27 @@ export function configuracaoDoSupabase(ambiente: Ambiente): ConfiguracaoDoSupaba
 
 // Linhas das tabelas (supabase/migrations) ---------------------------------------------------
 
-const linhaParlamentar = z.object({
-  id: z.string().min(1),
-  casa,
-  id_casa: z.string().min(1),
-  nome: z.string().min(1),
-  partido: z.string().nullable(),
-  uf: z.string().nullable(),
-  referencia_data: data,
-});
-
-const linhaVotacao = z.object({
-  id: z.string().min(1),
-  casa,
-  id_casa: z.string().min(1),
-  data,
-  data_hora: z.string().nullable(),
-  orgao: z.string(),
-  descricao: z.string(),
-  resultado,
-  secreta: z.boolean(),
-  nominal: z.boolean(),
-  proposicao_sigla: z.string().nullable(),
-  proposicao_numero: z.string().nullable(),
-  proposicao_ano: z.number().int().nullable(),
-  proposicao_ementa: z.string().nullable(),
-  proposicao_id_casa: z.string().nullable(),
+const linhaVotacao = LinhaVotacao.extend({
   proposicao_url: link.nullable(),
-  placar_sim: z.number().int().min(0).nullable(),
-  placar_nao: z.number().int().min(0).nullable(),
-  placar_abstencao: z.number().int().min(0).nullable(),
   url_fonte: link,
-  url_api: z.string(),
 });
 
-const linhaVoto = z.object({
-  votacao_id: z.string().min(1),
-  parlamentar_id: z.string().min(1),
-  categoria: z.enum(CATEGORIAS_VOTO),
-  valor_original: z.string().nullable(),
-  motivo: z.string().nullable(),
-  partido: z.string().nullable(),
-  uf: z.string().nullable(),
-});
-
-const linhasParlamentar = z.array(linhaParlamentar);
+const linhasParlamentar = z.array(LinhaParlamentar);
 const linhasVotacao = z.array(linhaVotacao);
-const linhasVoto = z.array(linhaVoto);
+const linhasVoto = z.array(LinhaVoto);
 
 const COLUNAS = {
-  parlamentar: Object.keys(linhaParlamentar.shape).join(','),
+  parlamentar: Object.keys(LinhaParlamentar.shape).join(','),
   votacao: Object.keys(linhaVotacao.shape).join(','),
-  voto: Object.keys(linhaVoto.shape).join(','),
+  voto: Object.keys(LinhaVoto.shape).join(','),
 } as const;
 
 type Tabela = keyof typeof COLUNAS;
-
 type Parlamentar = ColetaLida['parlamentares'][number];
 type Votacao = ColetaLida['votacoes'][number];
 type Voto = ColetaLida['votos'][number];
 
-function parlamentarDaLinha(l: z.infer<typeof linhaParlamentar>): Parlamentar {
+function parlamentarDaLinha(l: LinhaParlamentar): Parlamentar {
   return { id: l.id, casa: l.casa, idCasa: l.id_casa, nome: l.nome, partido: l.partido, uf: l.uf, referenciaData: l.referencia_data };
 }
 
@@ -164,7 +124,7 @@ function votacaoDaLinha(l: z.infer<typeof linhaVotacao>): Votacao {
   };
 }
 
-function votoDaLinha(l: z.infer<typeof linhaVoto>): Voto {
+function votoDaLinha(l: LinhaVoto): Voto {
   return {
     votacaoId: l.votacao_id,
     parlamentarId: l.parlamentar_id,

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import config from '../next.config';
 
 describe('cabeçalhos HTTP de segurança (next.config.ts)', () => {
-  it('mantém poweredByHeader desativado e transpilePackages do pipeline', () => {
+  it('mantém poweredByHeader desativado e não precisa de transpilePackages', () => {
     expect(config.poweredByHeader).toBe(false);
-    expect(config.transpilePackages).toContain('@acompanhe/pipeline');
+    expect(config.transpilePackages).toBeUndefined();
   });
 
   it('aplica cabeçalhos de segurança em todas as rotas (/:path*)', async () => {

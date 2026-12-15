@@ -16,8 +16,37 @@ const TIPOS_AVISO = [
   'formato_inesperado',
 ] as const satisfies readonly TipoAviso[];
 
-const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD');
-const casa = z.enum(['camara', 'senado']);
+export const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD');
+export const casa = z.enum(['camara', 'senado']);
+export const resultado = z.enum(['aprovada', 'rejeitada', 'indefinido']);
+
+export const ProposicaoArquivo = z.object({
+  sigla: z.string(),
+  numero: z.string(),
+  ano: z.number().int().nullable(),
+  ementa: z.string().nullable(),
+  idCasa: z.string().nullable(),
+  url: z.string().nullable(),
+});
+
+export const VotacaoArquivo = z.object({
+  id: z.string().min(1),
+  casa,
+  idCasa: z.string().min(1),
+  data,
+  dataHora: z.string().nullable(),
+  orgao: z.string(),
+  descricao: z.string(),
+  resultado,
+  secreta: z.boolean(),
+  nominal: z.boolean(),
+  proposicao: ProposicaoArquivo.nullable(),
+  placar: z
+    .object({ sim: z.number().int().min(0), nao: z.number().int().min(0), abstencao: z.number().int().min(0) })
+    .nullable(),
+  urlFonte: z.string(),
+  urlApi: z.string(),
+});
 
 export const ArquivoColetaCompleto = z.object({
   geradoEm: z.string().optional(),
@@ -33,35 +62,7 @@ export const ArquivoColetaCompleto = z.object({
       referenciaData: data,
     }),
   ),
-  votacoes: z.array(
-    z.object({
-      id: z.string().min(1),
-      casa,
-      idCasa: z.string().min(1),
-      data,
-      dataHora: z.string().nullable(),
-      orgao: z.string(),
-      descricao: z.string(),
-      resultado: z.enum(['aprovada', 'rejeitada', 'indefinido']),
-      secreta: z.boolean(),
-      nominal: z.boolean(),
-      proposicao: z
-        .object({
-          sigla: z.string(),
-          numero: z.string(),
-          ano: z.number().int().nullable(),
-          ementa: z.string().nullable(),
-          idCasa: z.string().nullable(),
-          url: z.string().nullable(),
-        })
-        .nullable(),
-      placar: z
-        .object({ sim: z.number().int().min(0), nao: z.number().int().min(0), abstencao: z.number().int().min(0) })
-        .nullable(),
-      urlFonte: z.string(),
-      urlApi: z.string(),
-    }),
-  ),
+  votacoes: z.array(VotacaoArquivo),
   votos: z.array(
     z.object({
       votacaoId: z.string().min(1),
@@ -83,7 +84,8 @@ export type _ArquivoEhColeta = Confere<ArquivoColetaCompleto extends Coleta ? tr
 export type _TodosOsAvisos = Confere<TipoAviso extends (typeof TIPOS_AVISO)[number] ? true : false>;
 
 /** Conferências que o esquema não expressa: cada voto aponta para votação e parlamentar do arquivo. */
-export function conferirReferencias(coleta: Coleta): string[] {
+export function conferirReferencias(coleta: Pick<Coleta, 'parlamentares' | 'votacoes' | 'votos'>): string[] {
+  if (coleta.votos.length === 0) return [];
   const votacoes = new Set(coleta.votacoes.map((v) => v.id));
   const parlamentares = new Set(coleta.parlamentares.map((p) => p.id));
   const problemas: string[] = [];

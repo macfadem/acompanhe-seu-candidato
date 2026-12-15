@@ -198,7 +198,7 @@ describe('Numeros', () => {
 describe('OrigemDosDados', () => {
   it('AvisoDeExemplo aparece somente quando a origem é exemplo', () => {
     render(<AvisoDeExemplo origem={{ tipo: 'exemplo' }} />);
-    const aviso = screen.getByRole('note');
+    const aviso = screen.getByRole('complementary', { name: 'Aviso sobre dados de exemplo' });
     expect(aviso.textContent).toContain('Dados de exemplo.');
     expect(within(aviso).getByRole('link', { name: 'Saiba mais' }).getAttribute('href')).toBe('/sobre');
 

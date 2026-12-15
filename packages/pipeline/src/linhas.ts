@@ -1,48 +1,60 @@
-import type { Coleta } from './tipos.js';
+import { z } from 'zod';
+import { casa, data, resultado } from './arquivo-coleta.js';
+import { CATEGORIAS_VOTO, type Coleta } from './tipos.js';
+
+/** Esquemas das linhas no formato das tabelas de supabase/migrations (snake_case). */
+export const LinhaParlamentar = z.object({
+  id: z.string().min(1),
+  casa,
+  id_casa: z.string().min(1),
+  nome: z.string().min(1),
+  partido: z.string().nullable(),
+  uf: z.string().nullable(),
+  referencia_data: data,
+});
+export type LinhaParlamentar = z.infer<typeof LinhaParlamentar>;
+
+export const LinhaVotacao = z.object({
+  id: z.string().min(1),
+  casa,
+  id_casa: z.string().min(1),
+  data,
+  data_hora: z.string().nullable(),
+  orgao: z.string(),
+  descricao: z.string(),
+  resultado,
+  secreta: z.boolean(),
+  nominal: z.boolean(),
+  proposicao_sigla: z.string().nullable(),
+  proposicao_numero: z.string().nullable(),
+  proposicao_ano: z.number().int().nullable(),
+  proposicao_ementa: z.string().nullable(),
+  proposicao_id_casa: z.string().nullable(),
+  proposicao_url: z.string().nullable(),
+  placar_sim: z.number().int().min(0).nullable(),
+  placar_nao: z.number().int().min(0).nullable(),
+  placar_abstencao: z.number().int().min(0).nullable(),
+  url_fonte: z.string(),
+  url_api: z.string(),
+});
+export type LinhaVotacao = z.infer<typeof LinhaVotacao>;
+
+export const LinhaVoto = z.object({
+  votacao_id: z.string().min(1),
+  parlamentar_id: z.string().min(1),
+  categoria: z.enum(CATEGORIAS_VOTO),
+  valor_original: z.string().nullable(),
+  motivo: z.string().nullable(),
+  partido: z.string().nullable(),
+  uf: z.string().nullable(),
+});
+export type LinhaVoto = z.infer<typeof LinhaVoto>;
 
 /** Linhas no formato das tabelas de supabase/migrations (snake_case). */
 export interface LinhasBanco {
-  parlamentar: Array<{
-    id: string;
-    casa: string;
-    id_casa: string;
-    nome: string;
-    partido: string | null;
-    uf: string | null;
-    referencia_data: string;
-  }>;
-  votacao: Array<{
-    id: string;
-    casa: string;
-    id_casa: string;
-    data: string;
-    data_hora: string | null;
-    orgao: string;
-    descricao: string;
-    resultado: string;
-    secreta: boolean;
-    nominal: boolean;
-    proposicao_sigla: string | null;
-    proposicao_numero: string | null;
-    proposicao_ano: number | null;
-    proposicao_ementa: string | null;
-    proposicao_id_casa: string | null;
-    proposicao_url: string | null;
-    placar_sim: number | null;
-    placar_nao: number | null;
-    placar_abstencao: number | null;
-    url_fonte: string;
-    url_api: string;
-  }>;
-  voto: Array<{
-    votacao_id: string;
-    parlamentar_id: string;
-    categoria: string;
-    valor_original: string | null;
-    motivo: string | null;
-    partido: string | null;
-    uf: string | null;
-  }>;
+  parlamentar: LinhaParlamentar[];
+  votacao: LinhaVotacao[];
+  voto: LinhaVoto[];
 }
 
 /** Ordem de gravação: parlamentar → votacao → voto (por causa das chaves estrangeiras). */
