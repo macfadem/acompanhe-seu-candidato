@@ -11,6 +11,7 @@
  */
 import { z } from 'zod';
 import { proximaPagina } from '../camara.js';
+import { DEPUTADOS_FEDERAIS, legislaturaAtual, legislaturasPadrao } from '../ciclo.js';
 import { type ClienteHttp, type ClienteHttpTexto, ErroHttp } from '../http.js';
 import { linhasCsv } from '../tse/csv.js';
 import type { Casa } from '../tipos.js';
@@ -49,16 +50,16 @@ const PaginaDeputados = z.object({
 
 /**
  * Deputados das legislaturas pedidas (da mais recente para a mais antiga), sem repetir id.
- * A 58ª (2027–2031) entra assim que a Câmara cadastrar os eleitos: até lá vem vazia (ou com
- * erro 4xx, que é ignorado só para legislaturas futuras). A atual tem de vir completa.
+ * A legislatura futura (`atual + 1`) entra assim que a Câmara cadastrar os eleitos: até lá vem
+ * vazia (ou com erro 4xx, que é ignorado só para legislaturas futuras). A atual tem de vir completa.
  */
 export async function listaCamara(
   cliente: ClienteHttpTexto,
-  opcoes: { legislaturas?: number[]; atual?: number; minimoNaAtual?: number } = {},
+  opcoes: { legislaturas?: number[]; atual?: number; minimoNaAtual?: number; data?: string } = {},
 ): Promise<ParlamentarLista[]> {
-  const legislaturas = [...(opcoes.legislaturas ?? [58, 57, 56, 55])].sort((a, b) => b - a);
-  const atual = opcoes.atual ?? 57;
-  const minimo = opcoes.minimoNaAtual ?? 513;
+  const atual = opcoes.atual ?? legislaturaAtual(opcoes.data);
+  const legislaturas = [...(opcoes.legislaturas ?? legislaturasPadrao(atual))].sort((a, b) => b - a);
+  const minimo = opcoes.minimoNaAtual ?? DEPUTADOS_FEDERAIS;
   const porId = new Map<string, ParlamentarLista>();
 
   for (const legislatura of legislaturas) {

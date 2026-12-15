@@ -1,9 +1,20 @@
 /** Exportar/importar a colinha como arquivo, para guardar ou trocar de aparelho. */
-import { type Colinha, falha, type Resultado, validarColinha } from './colinha.js';
+import { type Colinha, ELEICAO, eleicaoValida, falha, type Resultado, validarColinha } from './colinha.js';
 import { lerDoFragmento } from './compartilhar.js';
 
 export const FORMATO = 'acompanhe-seu-candidato/colinha';
-export const NOME_ARQUIVO = 'minha-colinha-2026.json';
+
+/** Nome do arquivo de exportação para a colinha ou ano informado (`minha-colinha-<ano>.json`). */
+export function nomeArquivo(alvo: Colinha | number = ELEICAO): string {
+  const ano = typeof alvo === 'number' ? alvo : alvo.eleicao;
+  if (!eleicaoValida(ano)) {
+    throw new Error(`Ano de eleição federal inválido: ${ano}`);
+  }
+  return `minha-colinha-${ano}.json`;
+}
+
+/** @deprecated Use `nomeArquivo(colinha)` para incluir o ano da eleição da colinha. */
+export const NOME_ARQUIVO = nomeArquivo(ELEICAO);
 
 export function paraArquivo(colinha: Colinha, agora: Date = new Date()): string {
   return `${JSON.stringify({ formato: FORMATO, versao: 1, exportadoEm: agora.toISOString(), colinha }, null, 2)}\n`;

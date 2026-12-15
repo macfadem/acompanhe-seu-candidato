@@ -239,6 +239,25 @@ cite {
   font: inherit;
 }
 
+.busca input[type='search'][aria-invalid='true'] {
+  border-color: var(--carimbo);
+}
+
+.busca-dica {
+  margin: var(--espaco-2) 0 0;
+  color: var(--apagado);
+  font-size: var(--texto-p);
+}
+
+.busca-erro {
+  margin: var(--espaco-2) 0 0;
+  padding: var(--espaco-2) var(--espaco-3);
+  border-left: 4px solid var(--carimbo);
+  background: var(--carimbo-fundo);
+  color: var(--tinta);
+  font-size: var(--texto-p);
+}
+
 /* Início: passos e estados ---------------------------------------------------- */
 
 .passos {
