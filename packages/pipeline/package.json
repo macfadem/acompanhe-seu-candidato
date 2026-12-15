@@ -24,6 +24,10 @@
     "./linhas": {
       "types": "./dist/linhas.d.ts",
       "default": "./dist/linhas.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
     }
   },
   "scripts": {

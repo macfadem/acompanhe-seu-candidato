@@ -132,7 +132,11 @@ async function main(): Promise<void> {
     legislaturas: values.legislaturas,
   });
 
-  const cliente = criarCliente({ tentativas: 5, origensPermitidas: [ORIGEM_CAMARA, ORIGEM_SENADO] });
+  const cliente = criarCliente({
+    tentativas: 5,
+    origensPermitidas: [ORIGEM_CAMARA, ORIGEM_SENADO],
+    maxBytes: 20 * 1024 * 1024,
+  });
   console.log(`Baixando as listas da Câmara (${formatarFaixaLegislaturas(legislaturas)}) e do Senado…`);
   const lista = [...(await listaCamara(cliente, { atual, legislaturas })), ...(await listaSenado(cliente))];
   const resultado = casar(candidatos, lista, manuais);

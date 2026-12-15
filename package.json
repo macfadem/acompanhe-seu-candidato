@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "build:pacotes": "npm run build -w @acompanhe/pipeline -w @acompanhe/colinha",
+    "lint": "biome lint .",
     "typecheck": "npm run build:pacotes && npm run typecheck --workspaces --if-present",
     "test": "npm run build:pacotes && npm test --workspaces --if-present",
     "votacoes": "npm run votacoes -w @acompanhe/pipeline --",
@@ -22,6 +23,10 @@
     "candidatos": "npm run candidatos -w @acompanhe/pipeline --",
     "vincular": "npm run vincular -w @acompanhe/pipeline --",
     "site": "npm run build:pacotes && npm run dev -w @acompanhe/app",
-    "site:build": "npm run build:pacotes && npm run build -w @acompanhe/app"
+    "site:build": "npm run build:pacotes && npm run build -w @acompanhe/app",
+    "site:smoke": "npm run smoke -w @acompanhe/app"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11"
   }
 }

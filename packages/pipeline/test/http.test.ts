@@ -1,8 +1,36 @@
 import { describe, expect, it, vi } from 'vitest';
-import { criarCliente, ErroHttp, lerRetryAfter, limitador } from '../src/http.js';
+import { criarCliente, ErroHttp, ErroRespostaGrande, lerRetryAfter, lerTextoLimitado, limitador } from '../src/http.js';
 
 const resposta = (status: number, corpo: string | null = null, headers: Record<string, string> = {}) =>
   new Response(corpo, { status, headers });
+
+function respostaEmChunks(chunks: Uint8Array[], headers: Record<string, string> = {}) {
+  let indice = 0;
+  let cancelado = false;
+  let enviados = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (indice >= chunks.length) {
+        controller.close();
+        return;
+      }
+      enviados += 1;
+      controller.enqueue(chunks[indice++]!);
+    },
+    cancel() {
+      cancelado = true;
+    },
+  });
+  return {
+    response: new Response(stream, { status: 200, headers }),
+    get cancelado() {
+      return cancelado;
+    },
+    get enviados() {
+      return enviados;
+    },
+  };
+}
 
 describe('criarCliente', () => {
   it('envia Accept e User-Agent e decodifica o JSON', async () => {
@@ -142,6 +170,68 @@ describe('criarCliente', () => {
     });
     await expect(cliente.getJson('https://dadosabertos.camara.leg.br/loop')).rejects.toThrow(/Muitos redirecionamentos/);
     expect(fetchFn).toHaveBeenCalledTimes(3); // inicial + 2 redirecionamentos
+  });
+
+  it('rejeita resposta com Content-Length acima de maxBytes sem tentar de novo', async () => {
+    const streamed = respostaEmChunks([new Uint8Array(64)], { 'Content-Length': '1024' });
+    const fetchFn = vi.fn(async () => streamed.response);
+    const esperar = vi.fn(async () => {});
+    const cliente = criarCliente({ fetchFn, esperar, tentativas: 5, maxBytes: 100 });
+
+    const erro = await cliente.getTexto('https://exemplo.gov.br/grande').catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ErroRespostaGrande);
+    expect((erro as ErroRespostaGrande).limiteBytes).toBe(100);
+    expect((erro as ErroRespostaGrande).bytesRecebidos).toBe(1024);
+    expect(streamed.cancelado).toBe(true);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(esperar).not.toHaveBeenCalled();
+  });
+
+  it('rejeita resposta chunked acima de maxBytes sem tentar de novo e cancela o stream', async () => {
+    const chunks = Array.from({ length: 10 }, () => new Uint8Array(40).fill(97));
+    const streamed = respostaEmChunks(chunks);
+    const fetchFn = vi.fn(async () => streamed.response);
+    const esperar = vi.fn(async () => {});
+    const cliente = criarCliente({ fetchFn, esperar, tentativas: 5, maxBytes: 100 });
+
+    const erro = await cliente.getJson('https://exemplo.gov.br/chunked').catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ErroRespostaGrande);
+    expect(streamed.cancelado).toBe(true);
+    expect(streamed.enviados).toBeLessThan(chunks.length);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(esperar).not.toHaveBeenCalled();
+  });
+
+  it('recusa maxBytes inválido em criarCliente', () => {
+    expect(() => criarCliente({ maxBytes: 0 })).toThrow(RangeError);
+    expect(() => criarCliente({ maxBytes: -10 })).toThrow(RangeError);
+    expect(() => criarCliente({ maxBytes: 1.5 })).toThrow(RangeError);
+  });
+});
+
+describe('lerTextoLimitado', () => {
+  it('decodifica caracteres UTF-8 multibyte partidos entre chunks', async () => {
+    const textoOriginal = 'Votação da proposição — ação, órgão, coração e eleições (José & Maria)';
+    const bytes = new TextEncoder().encode(textoOriginal);
+    // Fatia em pedaços de 1 byte para garantir quebra no meio de sequências UTF-8 multibyte.
+    const chunks = Array.from(bytes, (b) => new Uint8Array([b]));
+    const streamed = respostaEmChunks(chunks);
+
+    await expect(lerTextoLimitado(streamed.response, bytes.byteLength)).resolves.toBe(textoOriginal);
+  });
+
+  it('rejeita corpo chunked quando Content-Length mente um valor menor que o real', async () => {
+    const chunks = [new Uint8Array(60).fill(97), new Uint8Array(60).fill(98), new Uint8Array(60).fill(99)];
+    const streamed = respostaEmChunks(chunks, { 'Content-Length': '10' });
+
+    await expect(lerTextoLimitado(streamed.response, 100)).rejects.toBeInstanceOf(ErroRespostaGrande);
+    expect(streamed.cancelado).toBe(true);
+    expect(streamed.enviados).toBe(2);
+  });
+
+  it('devolve string vazia para resposta sem corpo e recusa limite inválido', async () => {
+    await expect(lerTextoLimitado(new Response(null, { status: 204 }), 100)).resolves.toBe('');
+    await expect(lerTextoLimitado(new Response('ok'), 0)).rejects.toThrow(RangeError);
   });
 });
 
