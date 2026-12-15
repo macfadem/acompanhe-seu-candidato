@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
 import { fonteDeDados } from '@/fontes/escolher';
-import { buscarParlamentares, MINIMO_DA_BUSCA } from '@/apresentacao/busca';
+import { buscarParlamentares, lerConsultaDeBusca } from '@/apresentacao/busca';
 import {
   caminhoDaVotacao,
   caminhoDeComparar,
@@ -17,6 +17,7 @@ import { resumirRegistros, votacoesEmComum } from '@/apresentacao/registros';
 import { ROTULO_CASA, ROTULO_VOTO } from '@/apresentacao/rotulos';
 import { Busca } from '@/componentes/Busca';
 import { CartaoParlamentar } from '@/componentes/CartaoParlamentar';
+import { TabelaRolavel } from '@/componentes/TabelaRolavel';
 
 export const metadata: Metadata = {
   title: 'Comparar lado a lado',
@@ -30,7 +31,7 @@ const LIMITE_DA_BUSCA = 20;
 
 export default async function PaginaDeComparar({ searchParams }: Props) {
   const { p, q } = await searchParams;
-  const consulta = (Array.isArray(q) ? q[0] : q)?.slice(0, 80).trim() ?? '';
+  const { consulta, valida, erro } = lerConsultaDeBusca(q);
   const fonte = fonteDeDados();
   const todos = await fonte.listarParlamentares();
   const porId = new Map(todos.map((x) => [x.id, x]));
@@ -48,7 +49,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
   const categorias = CATEGORIAS_VOTO.filter((c) => selecionados.some((s) => s.resumo.porCategoria[c] > 0));
   const emComum = votacoesEmComum(selecionados);
   const casasDiferentes = new Set(escolhidos.map((x) => x.casa)).size > 1;
-  const achados = buscarParlamentares(todos, consulta).filter((x) => !ids.includes(x.id));
+  const achados = valida ? buscarParlamentares(todos, consulta).filter((x) => !ids.includes(x.id)) : [];
 
   return (
     <>
@@ -80,11 +81,12 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
           acao="/comparar"
           valor={consulta}
           rotulo={escolhidos.length === 0 ? 'Quem você quer comparar?' : 'Incluir mais alguém'}
+          erro={erro}
           manter={ids.map((id) => ({ nome: 'p', valor: id }))}
         />
       )}
 
-      {!lotado && consulta.length >= MINIMO_DA_BUSCA ? (
+      {!lotado && valida ? (
         <section className="secao" aria-live="polite">
           {achados.length === 0 ? <p className="contagem">Ninguém encontrado para “{consulta}”.</p> : null}
           <ul className="cartoes">
@@ -109,7 +111,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
         <>
           <section className="secao" aria-labelledby="titulo-campos">
             <h2 id="titulo-campos">Os mesmos campos</h2>
-            <div className="rolagem" tabIndex={0} role="region" aria-labelledby="titulo-campos">
+            <TabelaRolavel rotulo="Os mesmos campos">
               <table className="tabela">
                 <thead>
                   <tr>
@@ -152,7 +154,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TabelaRolavel>
           </section>
 
           <section className="secao" aria-labelledby="titulo-comum">
@@ -170,7 +172,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                     ? `As ${LIMITE_DE_LINHAS} mais recentes de ${emComum.length} votações com registro de pelo menos duas destas pessoas.`
                     : 'Votações com registro de pelo menos duas destas pessoas, da mais recente para a mais antiga.'}
                 </p>
-                <div className="rolagem" tabIndex={0} role="region" aria-labelledby="titulo-comum">
+                <TabelaRolavel rotulo="Nas mesmas votações">
                   <table className="tabela">
                     <thead>
                       <tr>
@@ -196,7 +198,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TabelaRolavel>
               </>
             )}
           </section>

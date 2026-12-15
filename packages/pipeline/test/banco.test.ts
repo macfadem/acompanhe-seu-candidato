@@ -1,5 +1,5 @@
 import type { PGlite } from '@electric-sql/pglite';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type LinhasBanco, paraLinhasBanco } from '../src/linhas.js';
 import { normalizarRespostaSenado, RespostaVotacoesSenado } from '../src/senado.js';
 import { CATEGORIAS_VOTO } from '../src/tipos.js';
@@ -31,6 +31,10 @@ describe('esquema do banco (supabase/migrations)', () => {
     db = await bancoEmMemoria();
     await gravar(db, paraLinhasBanco(coleta));
   }, 60_000);
+
+  afterAll(async () => {
+    await db?.close();
+  });
 
   it('aceita a coleta real do Senado', async () => {
     expect(await contar(db, 'parlamentar')).toBe(81);
@@ -118,5 +122,46 @@ describe('esquema do banco (supabase/migrations)', () => {
     await expect(db.query(`update public.parlamentar set uf = 'Acre' where id = 'senado:5672'`)).rejects.toThrow(
       /check/,
     );
+  });
+
+  it('indexa voto por (parlamentar_id, votacao_id) e remove voto_parlamentar_idx', async () => {
+    const { rows } = await db.query<{ indexname: string; indexdef: string }>(`
+      select indexname, indexdef
+      from pg_indexes
+      where schemaname = 'public' and tablename = 'voto'
+      order by indexname`);
+
+    const nomes = rows.map((r) => r.indexname);
+    expect(nomes).toContain('voto_parlamentar_votacao_idx');
+    expect(nomes).not.toContain('voto_parlamentar_idx');
+
+    const composto = rows.find((r) => r.indexname === 'voto_parlamentar_votacao_idx');
+    expect(composto?.indexdef).toMatch(/\(parlamentar_id, votacao_id\)/);
+  });
+
+  it('pagina votos de um parlamentar por votacao_id via Index Scan sem Sort', async () => {
+    interface NoPlano {
+      'Node Type': string;
+      'Index Name'?: string;
+      Plans?: NoPlano[];
+    }
+    const coletarNos = (no: NoPlano): NoPlano[] => [no, ...(no.Plans ?? []).flatMap(coletarNos)];
+
+    await db.exec('set enable_seqscan = off; set enable_bitmapscan = off;');
+    try {
+      const { rows } = await db.query<{ 'QUERY PLAN': Array<{ Plan: NoPlano }> }>(
+        'explain (format json) select * from public.voto where parlamentar_id = $1 order by votacao_id limit 1000 offset 0',
+        ['senado:5672'],
+      );
+      const raiz = rows[0]?.['QUERY PLAN']?.[0]?.Plan;
+      expect(raiz).toBeDefined();
+      const nos = coletarNos(raiz!);
+      expect(
+        nos.some((n) => n['Node Type'] === 'Index Scan' && n['Index Name'] === 'voto_parlamentar_votacao_idx'),
+      ).toBe(true);
+      expect(nos.some((n) => n['Node Type'] === 'Sort')).toBe(false);
+    } finally {
+      await db.exec('reset enable_seqscan; reset enable_bitmapscan;');
+    }
   });
 });

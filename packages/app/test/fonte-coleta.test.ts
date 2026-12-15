@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-
 vi.mock('@acompanhe/pipeline/classificacao', async (importOriginal) => {
   const original = await importOriginal<typeof import('@acompanhe/pipeline/classificacao')>();
   return {
@@ -11,7 +10,7 @@ vi.mock('@acompanhe/pipeline/classificacao', async (importOriginal) => {
 });
 
 import * as classificacao from '@acompanhe/pipeline/classificacao';
-import { compararMaisRecentePrimeiro, criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
+import { casaComBusca, compararMaisRecentePrimeiro, criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
 import { conferirReferencias } from '../src/fontes/formato';
 import { coleta, parlamentar, votacao, voto } from './apoio';
 
@@ -209,9 +208,50 @@ describe('filtros da lista de votações e votações da mesma proposição', ()
     const segunda = await fonte.listarVotacoes({ limite: 3, deslocamento: 3 });
     expect(segunda.itens.map((v) => v.id)).toEqual(['camara:2-1', 'camara:1-3', 'camara:1-2']);
     expect(segunda.total).toBe(7);
-    expect((await fonte.listarVotacoes({ limite: 3, deslocamento: 9 })).itens).toEqual([]);
+    expect(await fonte.listarVotacoes({ limite: 3, deslocamento: 9 })).toEqual({ itens: [], total: 7 });
     await expect(fonte.listarVotacoes({ deslocamento: -1 })).rejects.toThrow(RangeError);
     await expect(fonte.listarVotacoes({ deslocamento: 1.5 })).rejects.toThrow(RangeError);
+  });
+
+  it('fatia por casa sem outros filtros e devolve o total exato com limite 1 ou deslocamento além do fim', async () => {
+    const camara1 = await fonte.listarVotacoes({ casa: 'camara', limite: 1 });
+    expect(camara1.itens.map((v) => v.id)).toEqual(['camara:3-1']);
+    expect(camara1.total).toBe(5);
+
+    const senado1 = await fonte.listarVotacoes({ casa: 'senado', limite: 1 });
+    expect(senado1.itens.map((v) => v.id)).toEqual(['senado:10']);
+    expect(senado1.total).toBe(2);
+
+    const camaraPagina2 = await fonte.listarVotacoes({ casa: 'camara', limite: 2, deslocamento: 2 });
+    expect(camaraPagina2.itens.map((v) => v.id)).toEqual(['camara:1-3', 'camara:1-2']);
+    expect(camaraPagina2.total).toBe(5);
+
+    expect(await fonte.listarVotacoes({ casa: 'senado', limite: 2, deslocamento: 5 })).toEqual({ itens: [], total: 2 });
+  });
+
+  it('trata busca curta ou só pontuação como inativa e tipos vazio como zero resultados', async () => {
+    expect((await fonte.listarVotacoes({ busca: 'x', casa: 'senado', limite: 1 })).total).toBe(2);
+    expect((await fonte.listarVotacoes({ busca: '!!!', casa: 'camara' })).total).toBe(5);
+    expect((await fonte.listarVotacoes({ busca: '   ' })).total).toBe(7);
+    expect(await fonte.listarVotacoes({ tipos: [] })).toEqual({ itens: [], total: 0 });
+    expect(await fonte.listarVotacoes({ tipos: [], busca: 'escola' })).toEqual({ itens: [], total: 0 });
+  });
+
+  it('normaliza o texto da busca apenas uma vez por consulta e mantém casaComBusca compatível', async () => {
+    const normalizeSpy = vi.spyOn(String.prototype, 'normalize');
+    try {
+      const resultado = await fonte.listarVotacoes({ busca: 'inteligência artificial', limite: 10 });
+      expect(resultado.itens.map((v) => v.id)).toEqual(['senado:10', 'camara:1-3', 'camara:1-2', 'camara:1-1']);
+      expect(resultado.total).toBe(4);
+      expect(normalizeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      normalizeSpy.mockRestore();
+    }
+
+    expect(casaComBusca('pl 2338 2026 inteligencia artificial', 'Inteligência Artificial')).toBe(true);
+    expect(casaComBusca('pl 10 2026 escolas publicas', 'escola')).toBe(true);
+    expect(casaComBusca('pl 10 2026 escolas publicas', 'saude')).toBe(false);
+    expect(casaComBusca('pl 10 2026 escolas publicas', 'x')).toBe(true);
   });
 
   it('detalhe: as votações da mesma proposição na mesma casa, da mais antiga para a mais recente', async () => {

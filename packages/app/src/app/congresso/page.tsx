@@ -5,6 +5,7 @@ import { plural } from '@/apresentacao/formatos';
 import { caminhoDoCongresso, lerFiltrosDoCongresso, temFiltro, TIPOS_PADRAO } from '@/apresentacao/votacoes';
 import { FiltrosDeVotacoes } from '@/componentes/FiltrosDeVotacoes';
 import { ListaDeVotacoes } from '@/componentes/ListaDeVotacoes';
+import { GradeDeNumeros } from '@/componentes/Numeros';
 import { Paginacao } from '@/componentes/Paginacao';
 
 export const metadata: Metadata = {
@@ -25,11 +26,11 @@ export default async function PaginaDoCongresso({ searchParams }: Props) {
 
   const [pagina, comTudo, camara, senado] = await Promise.all([
     fonte.listarVotacoes({ ...recorte, tipos, limite: POR_PAGINA, deslocamento: (filtros.pagina - 1) * POR_PAGINA }),
-    fonte.listarVotacoes({ ...recorte, limite: 1 }),
+    tipos ? fonte.listarVotacoes({ ...recorte, limite: 1 }) : null,
     fonte.listarVotacoes({ casa: 'camara', limite: 1 }),
     fonte.listarVotacoes({ casa: 'senado', limite: 1 }),
   ]);
-  const escondidas = comTudo.total - pagina.total;
+  const escondidas = comTudo ? comTudo.total - pagina.total : 0;
   const paginas = Math.max(1, Math.ceil(pagina.total / POR_PAGINA));
 
   return (
@@ -42,20 +43,26 @@ export default async function PaginaDoCongresso({ searchParams }: Props) {
         </p>
       </header>
 
-      <dl className="numeros">
-        <div className="numero numero-largo">
-          <dd>{camara.total + senado.total}</dd>
-          <dt>votações de plenário no período coletado</dt>
-        </div>
-        <div className="numero">
-          <dd>{camara.total}</dd>
-          <dt>na Câmara</dt>
-        </div>
-        <div className="numero">
-          <dd>{senado.total}</dd>
-          <dt>no Senado</dt>
-        </div>
-      </dl>
+      <GradeDeNumeros
+        itens={[
+          {
+            chave: 'total',
+            rotulo: 'votações de plenário no período coletado',
+            valor: camara.total + senado.total,
+            largo: true,
+          },
+          {
+            chave: 'camara',
+            rotulo: 'na Câmara',
+            valor: camara.total,
+          },
+          {
+            chave: 'senado',
+            rotulo: 'no Senado',
+            valor: senado.total,
+          },
+        ]}
+      />
 
       <FiltrosDeVotacoes filtros={filtros} />
 

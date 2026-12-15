@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { fonteDeDados } from '@/fontes/escolher';
-import { buscarParlamentares, MINIMO_DA_BUSCA } from '@/apresentacao/busca';
+import { buscarParlamentares, lerConsultaDeBusca } from '@/apresentacao/busca';
 import { plural } from '@/apresentacao/formatos';
 import { Busca } from '@/componentes/Busca';
 import { CartaoParlamentar } from '@/componentes/CartaoParlamentar';
@@ -13,17 +13,17 @@ const LIMITE = 60;
 
 export default async function PaginaDeBusca({ searchParams }: Props) {
   const { q } = await searchParams;
-  const consulta = (Array.isArray(q) ? q[0] : q)?.slice(0, 80).trim() ?? '';
-  const achados = buscarParlamentares(await fonteDeDados().listarParlamentares(), consulta);
+  const { consulta, valida, erro } = lerConsultaDeBusca(q);
+  const achados = valida ? buscarParlamentares(await fonteDeDados().listarParlamentares(), consulta) : [];
 
   return (
     <>
       <header className="abertura">
         <h1>Buscar parlamentar</h1>
       </header>
-      <Busca acao="/busca" valor={consulta} rotulo="Nome, partido ou estado" />
+      <Busca acao="/busca" valor={consulta} rotulo="Nome, partido ou estado" erro={erro} />
 
-      {consulta.length >= MINIMO_DA_BUSCA ? (
+      {valida ? (
         <section className="secao" aria-live="polite">
           <p className="contagem">
             {achados.length === 0
