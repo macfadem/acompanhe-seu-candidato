@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type ClienteHttpTexto, ErroHttp } from '../src/http.js';
 import { lerCandidatos } from '../src/tse/candidatos.js';
 import { decodificarLatin1 } from '../src/tse/csv.js';
@@ -304,6 +304,9 @@ describe('gravação dos vínculos (Postgres em memória com as migrações)', (
     db = await bancoEmMemoria();
     await gravarCandidatos(db, candidatos);
   }, 60_000);
+  afterAll(async () => {
+    await db?.close();
+  });
 
   it('substitui os vínculos do ano numa transação; anônimo só lê', async () => {
     const { vinculos } = casar(candidatos, await listas());

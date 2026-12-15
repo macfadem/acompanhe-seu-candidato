@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { contarEleitos, fonteTse, lerCandidatos, resumoCandidatos, urlDatasetTse } from '../src/tse/candidatos.js';
 import { conferirEleitos, tituloAnotacaoSituacao } from '../src/tse-cli.js';
 import { decodificarLatin1, linhasCsv } from '../src/tse/csv.js';
@@ -173,6 +173,9 @@ describe('gravação dos candidatos (Postgres em memória com as migrações)', 
   beforeAll(async () => {
     db = await bancoEmMemoria();
   }, 60_000);
+  afterAll(async () => {
+    await db?.close();
+  });
 
   it('grava, repete sem duplicar e não volta para um arquivo mais antigo', async () => {
     const { candidatos } = lerCandidatos(texto);
