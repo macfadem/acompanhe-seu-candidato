@@ -25,8 +25,8 @@ export default async function PaginaDeBusca({ searchParams }: Props) {
       <Busca acao="/busca" valor={consulta} rotulo="Nome, partido ou estado" erro={erro} />
 
       {valida ? (
-        <section className="secao" aria-live="polite">
-          <p className="contagem">
+        <section className="secao">
+          <ContagemStatus>
             {achados.length === 0
               ? `Ninguém encontrado para “${consulta}”. Confira a grafia ou busque pela sigla do estado.`
               : achados.length > LIMITE

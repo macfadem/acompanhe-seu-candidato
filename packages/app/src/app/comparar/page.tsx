@@ -89,8 +89,14 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
       )}
 
       {!lotado && valida ? (
-        <section className="secao" aria-live="polite">
-          {achados.length === 0 ? <p className="contagem">Ninguém encontrado para “{consulta}”.</p> : null}
+        <section className="secao">
+          <ContagemStatus>
+            {achados.length === 0
+              ? `Ninguém encontrado para “${consulta}”.`
+              : achados.length > LIMITE_DA_BUSCA
+                ? `Os primeiros ${LIMITE_DA_BUSCA} de ${achados.length} resultados para “${consulta}”.`
+                : `${plural(achados.length, 'resultado', 'resultados')} para “${consulta}”.`}
+          </ContagemStatus>
           <ul className="cartoes">
             {achados.slice(0, LIMITE_DA_BUSCA).map((x) => (
               <CartaoParlamentar
