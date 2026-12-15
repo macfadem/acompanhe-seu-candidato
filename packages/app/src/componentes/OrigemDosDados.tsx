@@ -6,11 +6,11 @@ import { formatarData } from '@/apresentacao/formatos';
 export function AvisoDeExemplo({ origem }: { origem: Origem }) {
   if (origem.tipo !== 'exemplo') return null;
   return (
-    <div className="aviso-exemplo" role="note">
+    <aside className="aviso-exemplo" aria-label="Aviso sobre dados de exemplo">
       <p>
         <strong>Dados de exemplo.</strong> Nomes, partidos e votos são fictícios. <Link href="/sobre">Saiba mais</Link>
       </p>
-    </div>
+    </aside>
   );
 }
 
