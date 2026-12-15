@@ -24,6 +24,7 @@ export function GradeDeRegistros({ registros }: { registros: readonly RegistroNa
               <li key={votacao.id}>
                 <Link
                   href={caminhoDaVotacao(votacao)}
+                  prefetch={false}
                   className={`quadrado quadrado-${grupoDoRegistro(voto)}`}
                   aria-label={`${formatarData(votacao.data)}, ${tituloDaVotacao(votacao)}: ${voto ? ROTULO_VOTO[voto.categoria] : ROTULO_GRUPO.sem_registro}`}
                   title={`${formatarData(votacao.data)}: ${voto ? ROTULO_VOTO[voto.categoria] : ROTULO_GRUPO.sem_registro}`}
