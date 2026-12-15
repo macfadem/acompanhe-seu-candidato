@@ -13,6 +13,10 @@ export interface OpcoesHttp {
   esperaBaseMs?: number;
   esperaMaxMs?: number;
   userAgent?: string;
+  /** Origens HTTPS permitidas (ex.: ['https://dadosabertos.camara.leg.br']). */
+  origensPermitidas?: ReadonlyArray<string>;
+  /** Máximo de redirecionamentos 3xx seguidos por requisição (padrão 5). */
+  maxRedirecionamentos?: number;
   /** Injetáveis para teste. */
   fetchFn?: FetchFn;
   esperar?: (ms: number) => Promise<void>;
@@ -41,8 +45,54 @@ export class ErroHttp extends Error {
 
 /** Status que costumam ser passageiros e merecem nova tentativa. */
 const PASSAGEIROS = new Set([408, 425, 429, 500, 502, 503, 504]);
+/** Status de redirecionamento HTTP tratados manualmente para validar o destino. */
+const REDIRECIONAMENTOS = new Set([301, 302, 303, 307, 308]);
 
 export const USER_AGENT_PADRAO = 'AcompanheSeuCandidato-pipeline/0.1 (dados abertos; projeto open source)';
+
+function normalizarOrigensPermitidas(origens: ReadonlyArray<string>): Set<string> {
+  const permitidas = new Set<string>();
+  for (const origem of origens) {
+    let parsed: URL;
+    try {
+      parsed = new URL(origem);
+    } catch {
+      throw new Error(`Origem permitida inválida: ${origem}`);
+    }
+    if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '') {
+      throw new Error(`Origem permitida deve usar HTTPS sem credenciais: ${origem}`);
+    }
+    permitidas.add(parsed.origin);
+  }
+  return permitidas;
+}
+
+function validarUrlPermitida(
+  urlTexto: string,
+  origensPermitidas: ReadonlySet<string> | null,
+  base?: URL,
+): URL {
+  let parsed: URL;
+  try {
+    parsed = base ? new URL(urlTexto, base) : new URL(urlTexto);
+  } catch {
+    throw new Error(`URL inválida: ${urlTexto}`);
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`Esquema não permitido em ${parsed.href} (esperado https:)`);
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new Error(`Credenciais não permitidas na URL: ${urlTexto}`);
+  }
+  if (origensPermitidas !== null) {
+    if (!origensPermitidas.has(parsed.origin)) {
+      throw new Error(`Origem não permitida: ${parsed.origin} (${parsed.href})`);
+    }
+  } else if (base && parsed.origin !== base.origin) {
+    throw new Error(`Redirecionamento cross-origin bloqueado: ${base.origin} -> ${parsed.origin}`);
+  }
+  return parsed;
+}
 
 /** Retry-After em segundos ou como data HTTP; devolve milissegundos. */
 export function lerRetryAfter(valor: string | null, agora: number = Date.now()): number | null {
@@ -62,41 +112,63 @@ export function criarCliente(opcoes: OpcoesHttp = {}): ClienteHttpTexto {
     esperaBaseMs = 1_000,
     esperaMaxMs = 60_000,
     userAgent = USER_AGENT_PADRAO,
+    origensPermitidas,
+    maxRedirecionamentos = 5,
     fetchFn = (url, init) => fetch(url, init),
     esperar = dormir,
     aleatorio = Math.random,
   } = opcoes;
 
+  if (!Number.isInteger(maxRedirecionamentos) || maxRedirecionamentos < 0) {
+    throw new Error(`Máximo de redirecionamentos inválido: ${maxRedirecionamentos}`);
+  }
+  const origens = origensPermitidas !== undefined ? normalizarOrigensPermitidas(origensPermitidas) : null;
+
   // Espera exponencial com "jitter": 50% a 100% do valor, para não sincronizar tentativas.
   const espera = (tentativa: number) =>
     Math.min(esperaMaxMs, esperaBaseMs * 2 ** (tentativa - 1)) * (0.5 + aleatorio() / 2);
 
-  /** GET com novas tentativas; devolve o corpo como texto. */
+  /** GET com novas tentativas e validação de redirecionamentos; devolve o corpo como texto. */
   async function obter(url: string, accept: string): Promise<string> {
-    for (let tentativa = 1; ; tentativa++) {
-      let resposta: Response;
-      try {
-        resposta = await fetchFn(url, {
-          headers: { Accept: accept, 'User-Agent': userAgent },
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-      } catch (erro) {
-        // Falha de rede ou timeout: tenta de novo enquanto houver tentativas.
-        if (tentativa >= tentativas) {
-          throw new Error(`Falha de rede em ${url} após ${tentativa} tentativas`, { cause: erro });
+    let urlAtual = validarUrlPermitida(url, origens);
+
+    for (let redirecionamentos = 0; ; redirecionamentos++) {
+      for (let tentativa = 1; ; tentativa++) {
+        let resposta: Response;
+        try {
+          resposta = await fetchFn(urlAtual.href, {
+            headers: { Accept: accept, 'User-Agent': userAgent },
+            signal: AbortSignal.timeout(timeoutMs),
+            redirect: 'manual',
+          });
+        } catch (erro) {
+          // Falha de rede ou timeout: tenta de novo enquanto houver tentativas.
+          if (tentativa >= tentativas) {
+            throw new Error(`Falha de rede em ${urlAtual.href} após ${tentativa} tentativas`, { cause: erro });
+          }
+          await esperar(espera(tentativa));
+          continue;
         }
-        await esperar(espera(tentativa));
-        continue;
-      }
 
-      if (resposta.ok) return await resposta.text();
+        if (resposta.ok) return await resposta.text();
 
-      if (PASSAGEIROS.has(resposta.status) && tentativa < tentativas) {
-        const pedido = lerRetryAfter(resposta.headers.get('retry-after'));
-        await esperar(Math.min(esperaMaxMs, pedido ?? espera(tentativa)));
-        continue;
+        if (REDIRECIONAMENTOS.has(resposta.status)) {
+          const location = resposta.headers.get('location')?.trim();
+          if (!location) throw new ErroHttp(resposta.status, urlAtual.href);
+          if (redirecionamentos >= maxRedirecionamentos) {
+            throw new Error(`Muitos redirecionamentos em ${url}`);
+          }
+          urlAtual = validarUrlPermitida(location, origens, urlAtual);
+          break;
+        }
+
+        if (PASSAGEIROS.has(resposta.status) && tentativa < tentativas) {
+          const pedido = lerRetryAfter(resposta.headers.get('retry-after'));
+          await esperar(Math.min(esperaMaxMs, pedido ?? espera(tentativa)));
+          continue;
+        }
+        throw new ErroHttp(resposta.status, urlAtual.href);
       }
-      throw new ErroHttp(resposta.status, url);
     }
   }
 

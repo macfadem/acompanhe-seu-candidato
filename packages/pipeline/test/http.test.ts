@@ -63,6 +63,86 @@ describe('criarCliente', () => {
     const quebrado = criarCliente({ fetchFn: async () => resposta(200, '<html>') });
     await expect(quebrado.getJson('https://exemplo.gov.br/g')).rejects.toThrow(/não é JSON/);
   });
+
+  it('usa redirect: manual e valida origensPermitidas antes de chamar fetchFn', async () => {
+    const fetchFn = vi.fn(async (_url: string, _init?: RequestInit) => resposta(200, '{"ok":true}'));
+    const cliente = criarCliente({
+      fetchFn,
+      origensPermitidas: ['https://dadosabertos.camara.leg.br'],
+    });
+
+    await expect(cliente.getJson('https://dadosabertos.camara.leg.br/api/v2/votacoes')).resolves.toEqual({ ok: true });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(fetchFn.mock.calls[0]?.[1]?.redirect).toBe('manual');
+
+    const bloqueadas = [
+      'http://dadosabertos.camara.leg.br/api/v2/votacoes',
+      'https://dadosabertos.camara.leg.br.evil.test/api/v2/votacoes',
+      'https://evil.test/api/v2/votacoes',
+      'http://127.0.0.1:8080/ssrf',
+      'https://127.0.0.1/ssrf',
+      'https://user:pass@dadosabertos.camara.leg.br/api/v2/votacoes',
+    ];
+    for (const url of bloqueadas) {
+      await expect(cliente.getJson(url)).rejects.toThrow();
+    }
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('segue redirecionamento 3xx válido (absoluto ou relativo) dentro das origens permitidas', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(resposta(302, null, { Location: '/api/v2/votacoes?pagina=2' }))
+      .mockResolvedValueOnce(
+        resposta(307, null, { Location: 'https://legis.senado.leg.br/dadosabertos/votacao' }),
+      )
+      .mockResolvedValueOnce(resposta(200, '{"ok":2}'));
+    const cliente = criarCliente({
+      fetchFn,
+      origensPermitidas: ['https://dadosabertos.camara.leg.br', 'https://legis.senado.leg.br'],
+    });
+
+    await expect(cliente.getJson('https://dadosabertos.camara.leg.br/api/v2/votacoes')).resolves.toEqual({ ok: 2 });
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+    expect(fetchFn.mock.calls[1]?.[0]).toBe('https://dadosabertos.camara.leg.br/api/v2/votacoes?pagina=2');
+    expect(fetchFn.mock.calls[2]?.[0]).toBe('https://legis.senado.leg.br/dadosabertos/votacao');
+  });
+
+  it('bloqueia redirecionamento 3xx cross-origin ou downgrade para HTTP antes da segunda requisição', async () => {
+    const casos = [
+      'https://evil.test/steal',
+      'https://dadosabertos.camara.leg.br.evil.test/api/v2/votacoes',
+      'http://dadosabertos.camara.leg.br/api/v2/votacoes',
+      'http://127.0.0.1:9999/ssrf-canary',
+    ];
+    for (const destino of casos) {
+      const fetchFn = vi.fn(async () => resposta(302, null, { Location: destino }));
+      const cliente = criarCliente({
+        fetchFn,
+        esperar: async () => {},
+        origensPermitidas: ['https://dadosabertos.camara.leg.br'],
+      });
+      await expect(cliente.getJson('https://dadosabertos.camara.leg.br/api/v2/votacoes')).rejects.toThrow();
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    }
+
+    // Mesmo sem origensPermitidas explícitas, redirecionamento cross-origin é bloqueado.
+    const fetchCross = vi.fn(async () => resposta(301, null, { Location: 'https://outro.exemplo.test/x' }));
+    const clienteSemLista = criarCliente({ fetchFn: fetchCross, esperar: async () => {} });
+    await expect(clienteSemLista.getJson('https://exemplo.gov.br/a')).rejects.toThrow(/cross-origin/);
+    expect(fetchCross).toHaveBeenCalledTimes(1);
+  });
+
+  it('limita o número máximo de redirecionamentos 3xx', async () => {
+    const fetchFn = vi.fn(async () => resposta(302, null, { Location: '/loop' }));
+    const cliente = criarCliente({
+      fetchFn,
+      maxRedirecionamentos: 2,
+      origensPermitidas: ['https://dadosabertos.camara.leg.br'],
+    });
+    await expect(cliente.getJson('https://dadosabertos.camara.leg.br/loop')).rejects.toThrow(/Muitos redirecionamentos/);
+    expect(fetchFn).toHaveBeenCalledTimes(3); // inicial + 2 redirecionamentos
+  });
 });
 
 describe('lerRetryAfter', () => {

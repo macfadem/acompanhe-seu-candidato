@@ -6,7 +6,7 @@ import { type ClienteHttpTexto, ErroHttp } from '../src/http.js';
 import { lerCandidatos } from '../src/tse/candidatos.js';
 import { decodificarLatin1 } from '../src/tse/csv.js';
 import { gravarCandidatos } from '../src/tse/gravar-candidatos.js';
-import { validar } from '../src/validar.js';
+import { ErroFormato, validar } from '../src/validar.js';
 import { ArquivoManuais, casar, normalizarNome } from '../src/vinculo/casar.js';
 import { gravarVinculos } from '../src/vinculo/gravar-vinculos.js';
 import {
@@ -141,6 +141,24 @@ describe('listas oficiais', () => {
     await expect(listaCamara(clienteListas(), { legislaturas: [57], atual: 57, minimoNaAtual: 513 })).rejects.toThrow(/só 4 deputados/);
     await expect(listaSenado(clienteListas())).rejects.toThrow(/só 2 senadores/);
     expect(() => nomesCivisCamara('uri;nome\nx;y')).toThrow(/nomeCivil/);
+  });
+
+  it('Câmara: rejeita link next fora de https://dadosabertos.camara.leg.br/api/v2/ sem fazer requisição', async () => {
+    const urlInicial = urlDeputados(57);
+    const json = clienteFalso({
+      [urlInicial]: {
+        dados: [deputado(1001, 'Ana da Saúde', 'MG', 'PXA', 57)],
+        links: [{ rel: 'next', href: 'http://127.0.0.1:8080/ssrf-canary' }],
+      },
+    });
+    const cliente: ClienteHttpTexto = {
+      ...json,
+      async getTexto() {
+        return CSV_DEPUTADOS;
+      },
+    };
+    await expect(listaCamara(cliente, { legislaturas: [57], atual: 57, minimoNaAtual: 1 })).rejects.toThrow(ErroFormato);
+    expect(json.chamadas).toEqual([urlInicial]);
   });
 
   it('Senado: aceita um único senador como objeto (conversão XML→JSON)', async () => {
