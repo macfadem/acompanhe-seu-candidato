@@ -1,17 +1,19 @@
 import { paraLinhasBanco } from '@acompanhe/pipeline/linhas';
 import { describe, expect, it } from 'vitest';
-import { criarFonteDaColeta, lerColeta } from '../src/fontes/coleta';
+import { votosRecentesDosRegistros } from '../src/apresentacao/registros';
+import { criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
 import { fonteDeDados } from '../src/fontes/escolher';
 import { coletaDeExemplo } from '../src/fontes/exemplo';
 import { configuracaoDoSupabase, criarFonteDoSupabase } from '../src/fontes/supabase';
+import { coleta, parlamentar, votacao, voto } from './apoio';
 
 const URL_DO_PROJETO = 'https://abc123.supabase.co';
 const CHAVE = 'sb_publishable_chave_de_teste';
 const config = { url: URL_DO_PROJETO, chave: CHAVE };
 
-/** Um PostgREST de mentira sobre as linhas dos dados de exemplo: limit, offset, order e `coluna=eq.valor`. */
-function postgrestDeMentira() {
-  const linhas = paraLinhasBanco(coletaDeExemplo() as never) as unknown as Record<string, Array<Record<string, unknown>>>;
+/** Um PostgREST de mentira sobre as linhas de uma coleta: limit, offset, order e `coluna=eq.valor`. */
+function postgrestDeMentira(dados: ReturnType<typeof coleta> = coletaDeExemplo()) {
+  const linhas = paraLinhasBanco(dados as never) as unknown as Record<string, Array<Record<string, unknown>>>;
   const pedidos: Array<{ tabela: string; url: URL; cabecalhos: Record<string, string> }> = [];
   const estado = { falhar: null as number | null };
   const fetchDeMentira = (async (entrada: string | URL | Request, init?: RequestInit) => {
@@ -159,4 +161,40 @@ describe('configuração: a chave secreta nunca entra', () => {
     expect(fonteDeDados(com(CHAVE)).origem).toEqual({ tipo: 'supabase', url: URL_DO_PROJETO });
     expect(() => fonteDeDados(com('sb_secret_x', 'https://outro.supabase.co'))).toThrow(/chave secreta/);
   });
+});
+
+describe('regressão: perfil deriva votos de registrosDoParlamentar sem duplicar leitura de /rest/v1/voto', () => {
+  it.each([
+    { quantidade: 500, requisicoesEsperadas: 1 },
+    { quantidade: 1500, requisicoesEsperadas: 2 },
+    { quantidade: 2500, requisicoesEsperadas: 3 },
+  ])(
+    'com $quantidade votos, envia $requisicoesEsperadas requisição(ões) a /rest/v1/voto (1 por 1.000 linhas)',
+    async ({ quantidade, requisicoesEsperadas }) => {
+      const votacoes = Array.from({ length: quantidade }, (_, i) => {
+        const dia = String((i % 28) + 1).padStart(2, '0');
+        const mes = String(((Math.floor(i / 28)) % 12) + 1).padStart(2, '0');
+        const ano = 2023 + Math.floor(i / (28 * 12));
+        const data = `${ano}-${mes}-${dia}`;
+        return votacao(`camara:${String(i + 1).padStart(5, '0')}-1`, data);
+      });
+      const votos = votacoes.map((v) => voto(v.id, 'camara:1'));
+      const base = coleta({
+        parlamentares: [parlamentar('camara:1', 'Ana')],
+        votacoes,
+        votos,
+      });
+
+      const rede = postgrestDeMentira(base);
+      const supabase = criarFonteDoSupabase(config, { fetch: rede.fetch });
+      const arquivo = criarFonteDaColeta(lerColeta(base, 'sintetica'), { tipo: 'exemplo' });
+
+      const registros = await supabase.registrosDoParlamentar('camara:1');
+      const derivado = votosRecentesDosRegistros(registros, LIMITE_PADRAO);
+
+      const requisicoesDeVoto = rede.pedidos.filter((p) => p.tabela === 'voto');
+      expect(requisicoesDeVoto).toHaveLength(requisicoesEsperadas);
+      expect(derivado).toEqual(await arquivo.votosDoParlamentar('camara:1', { limite: LIMITE_PADRAO }));
+    },
+  );
 });
