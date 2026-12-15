@@ -49,7 +49,7 @@ supabase/migrations/       esquema do banco (Postgres/Supabase) com RLS
 
 ## Como rodar
 
-Requisitos: Node.js 22.12 ou mais novo (o CI usa o 24).
+Requisitos: Node.js 22.12 ou mais novo (o CI testa no 22 e no 24).
 
 ```bash
 npm install
