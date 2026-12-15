@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
 import { fonteDeDados } from '@/fontes/escolher';
-import { buscarParlamentares, MINIMO_DA_BUSCA } from '@/apresentacao/busca';
+import { buscarParlamentares, lerConsultaDeBusca } from '@/apresentacao/busca';
 import {
   caminhoDaVotacao,
   caminhoDeComparar,
@@ -31,7 +31,7 @@ const LIMITE_DA_BUSCA = 20;
 
 export default async function PaginaDeComparar({ searchParams }: Props) {
   const { p, q } = await searchParams;
-  const consulta = (Array.isArray(q) ? q[0] : q)?.slice(0, 80).trim() ?? '';
+  const { consulta, valida, erro } = lerConsultaDeBusca(q);
   const fonte = fonteDeDados();
   const todos = await fonte.listarParlamentares();
   const porId = new Map(todos.map((x) => [x.id, x]));
@@ -49,7 +49,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
   const categorias = CATEGORIAS_VOTO.filter((c) => selecionados.some((s) => s.resumo.porCategoria[c] > 0));
   const emComum = votacoesEmComum(selecionados);
   const casasDiferentes = new Set(escolhidos.map((x) => x.casa)).size > 1;
-  const achados = buscarParlamentares(todos, consulta).filter((x) => !ids.includes(x.id));
+  const achados = valida ? buscarParlamentares(todos, consulta).filter((x) => !ids.includes(x.id)) : [];
 
   return (
     <>
@@ -81,11 +81,12 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
           acao="/comparar"
           valor={consulta}
           rotulo={escolhidos.length === 0 ? 'Quem você quer comparar?' : 'Incluir mais alguém'}
+          erro={erro}
           manter={ids.map((id) => ({ nome: 'p', valor: id }))}
         />
       )}
 
-      {!lotado && consulta.length >= MINIMO_DA_BUSCA ? (
+      {!lotado && valida ? (
         <section className="secao" aria-live="polite">
           {achados.length === 0 ? <p className="contagem">Ninguém encontrado para “{consulta}”.</p> : null}
           <ul className="cartoes">
