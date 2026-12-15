@@ -4,7 +4,7 @@
  */
 import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
 import type { CategoriaVoto, Parlamentar, Votacao, Voto } from '@acompanhe/pipeline/tipos';
-import type { RegistroNaVotacao } from '@/fontes/modelo';
+import type { PaginaDeVotos, RegistroNaVotacao, VotoNaVotacao } from '@/fontes/modelo';
 
 /** Como o quadradinho da grade aparece. */
 export type GrupoDoRegistro = 'voto' | 'ausencia' | 'outro' | 'sem_registro';
@@ -51,6 +51,23 @@ export function resumirRegistros(registros: readonly RegistroNaVotacao[]): Resum
     porCategoria[voto.categoria] += 1;
   }
   return { votacoes: registros.length, comRegistro, porCategoria };
+}
+
+/**
+ * Deriva os votos mais recentes e o total a partir dos registros (ordenados da votação mais antiga
+ * para a mais recente), sem reordenar nem consultar a fonte de dados novamente.
+ */
+export function votosRecentesDosRegistros(registros: readonly RegistroNaVotacao[], limite: number): PaginaDeVotos {
+  if (!Number.isInteger(limite) || limite < 1) throw new RangeError(`limite inválido: ${limite}`);
+  const itens: VotoNaVotacao[] = [];
+  let total = 0;
+  for (let i = registros.length - 1; i >= 0; i--) {
+    const { votacao, voto } = registros[i]!;
+    if (voto === null) continue;
+    total += 1;
+    if (itens.length < limite) itens.push({ votacao, voto });
+  }
+  return { itens, total };
 }
 
 /** Agrupa por mês ("2026-10"), mantendo a ordem em que os registros chegam. */
