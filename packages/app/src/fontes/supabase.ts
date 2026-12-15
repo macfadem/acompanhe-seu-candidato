@@ -8,6 +8,7 @@
  * (`criarFonteDaColeta`). Os votos, que são a maior tabela, vêm sob demanda: os de um
  * parlamentar ou os de uma votação.
  */
+import { lerTextoLimitado, MAX_BYTES_PADRAO } from '@acompanhe/pipeline/http';
 import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
 import { z } from 'zod';
 import { compararMaisRecentePrimeiro, criarFonteDaColeta } from './coleta';
@@ -185,6 +186,8 @@ export interface OpcoesDoSupabase {
   validadeEmMs?: number;
   /** Linhas por requisição (o Supabase limita a 1000). */
   tamanhoDaPagina?: number;
+  /** Limite máximo em bytes por página de resposta do PostgREST (padrão: 10 MiB). */
+  maxBytesPorPagina?: number;
 }
 
 const LIMITE_DE_PAGINAS = 1000;
@@ -198,6 +201,8 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   const agora = opcoes.agora ?? Date.now;
   const validade = opcoes.validadeEmMs ?? 5 * 60_000;
   const tamanho = opcoes.tamanhoDaPagina ?? 1000;
+  const maxBytesPorPagina = opcoes.maxBytesPorPagina ?? MAX_BYTES_PADRAO;
+  conferirLimite(maxBytesPorPagina);
   const origem: OrigemDosDados = { tipo: 'supabase', url: config.url };
 
   // A chave publicável vai só em `apikey`; a legada (JWT `anon`) também no Authorization.
@@ -210,10 +215,17 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       const caminho = `${config.url}/rest/v1/${tabela}?select=${COLUNAS[tabela]}${filtro}&order=${ordem}&limit=${tamanho}&offset=${pagina * tamanho}`;
       const resposta = await buscar(caminho, { headers: cabecalhos, signal: AbortSignal.timeout(20_000) });
       if (!resposta.ok) {
+        await resposta.body?.cancel().catch(() => {});
         const dica = resposta.status === 401 || resposta.status === 403 ? ' (chave recusada)' : '';
         throw new Error(`Supabase: a tabela ${tabela} respondeu HTTP ${resposta.status}${dica}. Confira SUPABASE_URL, a chave e os GRANTs das migrações.`);
       }
-      const corpo: unknown = await resposta.json();
+      const texto = await lerTextoLimitado(resposta, maxBytesPorPagina, `Supabase: a tabela ${tabela}`);
+      let corpo: unknown;
+      try {
+        corpo = JSON.parse(texto) as unknown;
+      } catch (erro) {
+        throw new Error(`Supabase: a tabela ${tabela} não devolveu JSON válido`, { cause: erro });
+      }
       if (!Array.isArray(corpo)) throw new Error(`Supabase: a tabela ${tabela} não devolveu uma lista`);
       linhas.push(...corpo);
       if (corpo.length < tamanho) return linhas;

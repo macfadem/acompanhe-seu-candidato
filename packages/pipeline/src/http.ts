@@ -17,6 +17,8 @@ export interface OpcoesHttp {
   origensPermitidas?: ReadonlyArray<string>;
   /** Máximo de redirecionamentos 3xx seguidos por requisição (padrão 5). */
   maxRedirecionamentos?: number;
+  /** Limite máximo em bytes para o corpo de cada resposta (padrão 10 MiB). */
+  maxBytes?: number;
   /** Injetáveis para teste. */
   fetchFn?: FetchFn;
   esperar?: (ms: number) => Promise<void>;
@@ -40,6 +42,72 @@ export class ErroHttp extends Error {
   ) {
     super(`HTTP ${status} em ${url}`);
     this.name = 'ErroHttp';
+  }
+}
+
+export const MAX_BYTES_PADRAO = 10 * 1024 * 1024;
+
+export class ErroRespostaGrande extends Error {
+  constructor(
+    readonly limiteBytes: number,
+    readonly bytesRecebidos: number,
+    contexto?: string,
+  ) {
+    const prefixo = contexto ? `${contexto}: ` : '';
+    super(`${prefixo}resposta excedeu o limite de ${limiteBytes} bytes`);
+    this.name = 'ErroRespostaGrande';
+  }
+}
+
+function conferirMaxBytes(maxBytes: number): void {
+  if (!Number.isInteger(maxBytes) || maxBytes < 1) {
+    throw new RangeError(`Limite máximo de bytes inválido: ${maxBytes}`);
+  }
+}
+
+/**
+ * Lê o corpo de uma resposta HTTP como texto UTF-8 com limite estrito de bytes.
+ * Rejeita antes de ler quando Content-Length já ultrapassa o limite e cancela o
+ * stream imediatamente se a soma dos chunks lidos exceder `maxBytes`.
+ */
+export async function lerTextoLimitado(
+  resposta: Response,
+  maxBytes: number = MAX_BYTES_PADRAO,
+  contexto?: string,
+): Promise<string> {
+  conferirMaxBytes(maxBytes);
+
+  const contentLength = resposta.headers.get('content-length')?.trim();
+  if (contentLength && /^\d+$/.test(contentLength)) {
+    const tamanhoDeclarado = Number(contentLength);
+    if (tamanhoDeclarado > maxBytes) {
+      await resposta.body?.cancel().catch(() => {});
+      throw new ErroRespostaGrande(maxBytes, tamanhoDeclarado, contexto);
+    }
+  }
+
+  if (!resposta.body) return '';
+
+  const reader = resposta.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let totalBytes = 0;
+  let texto = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new ErroRespostaGrande(maxBytes, totalBytes, contexto);
+      }
+      texto += decoder.decode(value, { stream: true });
+    }
+    texto += decoder.decode();
+    return texto;
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -114,6 +182,7 @@ export function criarCliente(opcoes: OpcoesHttp = {}): ClienteHttpTexto {
     userAgent = USER_AGENT_PADRAO,
     origensPermitidas,
     maxRedirecionamentos = 5,
+    maxBytes = MAX_BYTES_PADRAO,
     fetchFn = (url, init) => fetch(url, init),
     esperar = dormir,
     aleatorio = Math.random,
@@ -122,6 +191,7 @@ export function criarCliente(opcoes: OpcoesHttp = {}): ClienteHttpTexto {
   if (!Number.isInteger(maxRedirecionamentos) || maxRedirecionamentos < 0) {
     throw new Error(`Máximo de redirecionamentos inválido: ${maxRedirecionamentos}`);
   }
+  conferirMaxBytes(maxBytes);
   const origens = origensPermitidas !== undefined ? normalizarOrigensPermitidas(origensPermitidas) : null;
 
   // Espera exponencial com "jitter": 50% a 100% do valor, para não sincronizar tentativas.
@@ -150,9 +220,10 @@ export function criarCliente(opcoes: OpcoesHttp = {}): ClienteHttpTexto {
           continue;
         }
 
-        if (resposta.ok) return await resposta.text();
+        if (resposta.ok) return await lerTextoLimitado(resposta, maxBytes, urlAtual.href);
 
         if (REDIRECIONAMENTOS.has(resposta.status)) {
+          await resposta.body?.cancel().catch(() => {});
           const location = resposta.headers.get('location')?.trim();
           if (!location) throw new ErroHttp(resposta.status, urlAtual.href);
           if (redirecionamentos >= maxRedirecionamentos) {
@@ -163,10 +234,12 @@ export function criarCliente(opcoes: OpcoesHttp = {}): ClienteHttpTexto {
         }
 
         if (PASSAGEIROS.has(resposta.status) && tentativa < tentativas) {
+          await resposta.body?.cancel().catch(() => {});
           const pedido = lerRetryAfter(resposta.headers.get('retry-after'));
           await esperar(Math.min(esperaMaxMs, pedido ?? espera(tentativa)));
           continue;
         }
+        await resposta.body?.cancel().catch(() => {});
         throw new ErroHttp(resposta.status, urlAtual.href);
       }
     }
