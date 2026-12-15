@@ -1,4 +1,5 @@
 import { eleicaoAtual } from '../ciclo.js';
+import { celulaMarkdown, escaparMarkdown } from '../github.js';
 import type { CargoTse, CandidatoTse } from '../tse/candidatos.js';
 import { eleito, type ResultadoVinculo } from './casar.js';
 
@@ -76,7 +77,9 @@ export function resumoVinculos(
   if (r.sugestoes.length > 0) {
     linhas.push(`### Sugestões para revisar (${r.sugestoes.length})`, '', '| Candidato (TSE) | Parlamentar | Motivo | SQ |', '|---|---|---|---|');
     for (const s of r.sugestoes.slice(0, maxSugestoes)) {
-      linhas.push(`| ${s.candidato} | ${s.parlamentar} | ${MOTIVO[s.motivo] ?? s.motivo} | ${s.sqCandidato} |`);
+      linhas.push(
+        `| ${celulaMarkdown(s.candidato)} | ${celulaMarkdown(s.parlamentar)} | ${celulaMarkdown(MOTIVO[s.motivo] ?? s.motivo)} | ${celulaMarkdown(s.sqCandidato)} |`,
+      );
     }
     if (r.sugestoes.length > maxSugestoes) linhas.push(`| … e mais ${r.sugestoes.length - maxSugestoes} no arquivo | | | |`);
     linhas.push(
@@ -87,7 +90,7 @@ export function resumoVinculos(
     );
   }
   if (r.manuaisSemCandidato.length > 0) {
-    linhas.push(`Ajustes manuais sem candidato no arquivo do TSE: ${r.manuaisSemCandidato.join(', ')}`, '');
+    linhas.push(`Ajustes manuais sem candidato no arquivo do TSE: ${r.manuaisSemCandidato.map(escaparMarkdown).join(', ')}`, '');
   }
   linhas.push(`_${fontesVinculo(anoRef)}._`, '');
   return linhas.join('\n');

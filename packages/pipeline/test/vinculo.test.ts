@@ -271,7 +271,7 @@ describe('casamento por nome civil + UF', () => {
     const md2026 = resumoVinculos(candidatos, r);
     expect(md2026).toContain('| Deputado federal | 2 | 1 | 0 | 1 | 1 |');
     expect(md2026).toContain('| Senador | 1 | 0 | 1 | 0 | 0 |');
-    expect(md2026).toContain('Bruno do Povo (PXB-MG), Câmara 1002');
+    expect(md2026).toContain('Bruno do Povo \\(PXB-MG\\), Câmara 1002');
     expect(md2026).toContain('Fontes: TSE (candidatos 2026, CC-BY)');
 
     const candidatos2030 = candidatos.map((c) => ({ ...c, ano: 2030 }));
@@ -295,6 +295,27 @@ describe('casamento por nome civil + UF', () => {
     expect(formatarFaixaLegislaturas([59, 58, 57, 56])).toBe('legislaturas 56 a 59');
     expect(formatarFaixaLegislaturas([58])).toBe('legislatura 58');
     expect(formatarFaixaLegislaturas([55, 57, 58])).toBe('legislaturas 55, 57, 58');
+  });
+
+  it('escapa pipes e links em sugestões e ajustes manuais sem candidato no resumo', () => {
+    const injecao = 'ELEITO | [inert-marker](https://example.invalid)';
+    const md = resumoVinculos(candidatos, {
+      vinculos: [],
+      sugestoes: [
+        {
+          sqCandidato: injecao,
+          parlamentarId: 'camara:1',
+          motivo: 'nome_urna_uf',
+          candidato: injecao,
+          parlamentar: injecao,
+        },
+      ],
+      manuaisSemCandidato: [injecao],
+    });
+    expect(md).not.toContain('[inert-marker](https://example.invalid)');
+    const linha = md.split('\n').find((l) => l.includes('inert-marker') && l.startsWith('|'));
+    expect(linha).toBeDefined();
+    expect(linha?.replace(/\\\|/g, '').split('|')).toHaveLength(6); // 4 colunas => 5 pipes delimitadores
   });
 });
 

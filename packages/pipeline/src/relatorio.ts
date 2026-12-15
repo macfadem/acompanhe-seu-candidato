@@ -2,6 +2,7 @@
  * Saídas da coleta para pessoas: resumo no terminal, lista de avisos, anotações do
  * GitHub Actions e resumo da execução em Markdown. Tudo aqui é dado público.
  */
+import { celulaMarkdown, escaparMarkdown, linkMarkdown } from './github.js';
 import type { Aviso, Casa, Coleta, TipoAviso } from './tipos.js';
 
 /** Ordem de revisão: primeiro o que exige mudar o código, depois o que pede conferência. */
@@ -89,21 +90,13 @@ export function anotacoesGithub(avisos: readonly Aviso[], arquivo: string, maxim
   return linhas;
 }
 
-const celula = (texto: string) =>
-  texto
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/\|/g, '\\|')
-    .replace(/\r?\n/g, '<br>');
-
 /** Resumo da execução (aparece na página do run no GitHub). */
 export function resumoMarkdown(
   coleta: Coleta,
   meta: { de: string; ate: string; arquivo: string },
   maxLinhas = 100,
 ): string {
-  const linhas = [`## Coleta de votações — ${meta.de} a ${meta.ate}`, ''];
+  const linhas = [`## Coleta de votações — ${escaparMarkdown(meta.de)} a ${escaparMarkdown(meta.ate)}`, ''];
   linhas.push('| Casa | Votações de plenário | Nominais | Sem voto individual |', '|---|---|---|---|');
   for (const casa of ['camara', 'senado'] as const) {
     const c = contagemPorCasa(coleta, casa);
@@ -119,10 +112,9 @@ export function resumoMarkdown(
   const urlApi = new Map(coleta.votacoes.map((v) => [v.id, v.urlApi]));
   linhas.push(`### Avisos (${avisos.length})`, '', '| Tipo | Votação | Detalhe |', '|---|---|---|');
   for (const a of avisos.slice(0, maxLinhas)) {
-    const url = urlApi.get(a.votacaoId);
-    const votacao = url ? `[${a.votacaoId}](${url})` : a.votacaoId;
-    linhas.push(`| ${a.tipo} | ${votacao} | ${celula(a.detalhe)} |`);
+    const votacao = linkMarkdown(a.votacaoId, urlApi.get(a.votacaoId));
+    linhas.push(`| ${a.tipo} | ${votacao} | ${celulaMarkdown(a.detalhe)} |`);
   }
-  if (avisos.length > maxLinhas) linhas.push('', `… e mais ${avisos.length - maxLinhas} em \`${meta.arquivo}\`.`);
+  if (avisos.length > maxLinhas) linhas.push('', `… e mais ${avisos.length - maxLinhas} em \`${escaparMarkdown(meta.arquivo)}\`.`);
   return `${linhas.join('\n')}\n`;
 }
