@@ -10,6 +10,7 @@
  * apagado por causa de uma resposta incompleta.
  */
 import { z } from 'zod';
+import { proximaPagina } from '../camara.js';
 import { type ClienteHttp, type ClienteHttpTexto, ErroHttp } from '../http.js';
 import { linhasCsv } from '../tse/csv.js';
 import type { Casa } from '../tipos.js';
@@ -61,7 +62,7 @@ export async function listaCamara(
   const porId = new Map<string, ParlamentarLista>();
 
   for (const legislatura of legislaturas) {
-    let url: string | undefined =
+    let url: string | null =
       `${CAMARA_API}/deputados?idLegislatura=${legislatura}&itens=100&ordem=ASC&ordenarPor=nome`;
     const vistos = new Set<string>();
     for (let paginas = 0; url; paginas++) {
@@ -90,7 +91,7 @@ export async function listaCamara(
           referencia: String(d.idLegislatura),
         });
       }
-      url = pagina.links.find((l) => l.rel === 'next')?.href;
+      url = proximaPagina(pagina.links);
     }
     if (legislatura === atual && vistos.size < minimo) {
       throw new ErroFormato(`Câmara: só ${vistos.size} deputados na legislatura ${legislatura} (esperado ≥ ${minimo}) — lista incompleta?`);

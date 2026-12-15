@@ -4,17 +4,19 @@ import {
   escolherProposicaoCamara,
   listarVotacoesPlenarioCamara,
   normalizarVotacaoCamara,
+  proximaPagina,
   RespostaDetalheCamara,
   RespostaListaCamara,
   RespostaVotosCamara,
   urlListaVotacoesCamara,
   urlVotacaoCamara,
   urlVotosCamara,
+  validarUrlPaginacaoCamara,
   type VotacaoItemCamara,
   type VotoCamara,
 } from '../src/camara.js';
 import { ErroHttp } from '../src/http.js';
-import { validar } from '../src/validar.js';
+import { ErroFormato, validar } from '../src/validar.js';
 import { clienteFalso, fixture } from './apoio.js';
 
 const lista = validar(RespostaListaCamara, fixture('camara-votacoes-lista-2026-06.json'), 'lista');
@@ -56,6 +58,39 @@ describe('Câmara — lista de votações', () => {
     expect(url.searchParams.get('idOrgao')).toBe('180');
     expect(url.searchParams.get('ordem')).toBe('ASC');
     expect(url.searchParams.get('dataInicio')).toBe('2026-06-01');
+  });
+
+  it('proximaPagina aceita link válido da Câmara e rejeita origens/esquemas inválidos com ErroFormato', () => {
+    const valido = 'https://dadosabertos.camara.leg.br/api/v2/votacoes?pagina=2';
+    expect(proximaPagina([{ rel: 'next', href: valido }])).toBe(valido);
+    expect(proximaPagina([{ rel: 'self', href: valido }])).toBeNull();
+    expect(validarUrlPaginacaoCamara(valido)).toBe(valido);
+
+    const invalidos = [
+      'http://dadosabertos.camara.leg.br/api/v2/votacoes?pagina=2',
+      'http://127.0.0.1:8080/api/v2/votacoes',
+      'https://127.0.0.1/api/v2/votacoes',
+      'https://169.254.169.254/latest/meta-data/',
+      'https://evil.test/api/v2/votacoes?pagina=2',
+      'https://dadosabertos.camara.leg.br.evil.test/api/v2/votacoes?pagina=2',
+      'https://dadosabertos.camara.leg.br/arquivos/deputados/csv/deputados.csv',
+      'https://dadosabertos.camara.leg.br/api/v2/../segredo',
+      'https://user:pass@dadosabertos.camara.leg.br/api/v2/votacoes',
+      '/api/v2/votacoes?pagina=2',
+      'nao-e-url',
+    ];
+    for (const href of invalidos) {
+      expect(() => proximaPagina([{ rel: 'next', href }])).toThrow(ErroFormato);
+    }
+  });
+
+  it('listarVotacoesPlenarioCamara falha com ErroFormato e não chama link next fora da Câmara', async () => {
+    const url1 = urlListaVotacoesCamara('2026-06-01', '2026-06-01');
+    const cliente = clienteFalso({
+      [url1]: { dados: [], links: [{ rel: 'next', href: 'https://dadosabertos.camara.leg.br.evil.test/api/v2/votacoes' }] },
+    });
+    await expect(listarVotacoesPlenarioCamara(cliente, '2026-06-01', '2026-06-01')).rejects.toThrow(ErroFormato);
+    expect(cliente.chamadas).toEqual([url1]);
   });
 });
 

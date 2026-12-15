@@ -9,6 +9,7 @@ import type { Aviso, Coleta, Placar, Proposicao, Resultado, Votacao } from './ti
 import { ErroFormato, validar } from './validar.js';
 
 export const CAMARA_API = 'https://dadosabertos.camara.leg.br/api/v2';
+export const ORIGEM_CAMARA = new URL(CAMARA_API).origin;
 /** id do órgão "Plenário" (siglaOrgao = PLEN). */
 export const ID_PLENARIO_CAMARA = 180;
 const ITENS_POR_PAGINA = 100;
@@ -84,8 +85,29 @@ export const urlPaginaProposicaoCamara = (id: number | string) =>
 
 // --- Regras ---
 
+/** Valida que um link de paginação da Câmara permanece em https://dadosabertos.camara.leg.br/api/v2/. */
+export function validarUrlPaginacaoCamara(href: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(href);
+  } catch {
+    throw new ErroFormato(`Link de paginação da Câmara inválido: ${href}`);
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.origin !== ORIGEM_CAMARA ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    !parsed.pathname.startsWith('/api/v2/')
+  ) {
+    throw new ErroFormato(`Link de paginação da Câmara fora da origem permitida: ${href}`);
+  }
+  return parsed.href;
+}
+
 export function proximaPagina(links: ReadonlyArray<{ rel: string; href: string }> | null | undefined): string | null {
-  return links?.find((l) => l.rel === 'next')?.href ?? null;
+  const href = links?.find((l) => l.rel === 'next')?.href;
+  return href !== undefined ? validarUrlPaginacaoCamara(href) : null;
 }
 
 const resultadoCamara = (aprovacao: number | null | undefined): Resultado =>

@@ -12,9 +12,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
+import { ORIGEM_CAMARA } from './camara.js';
 import { conectar, explicarErroConexao, lerConfigConexao } from './conexao.js';
 import { anotacao, escreverResumoExecucao, noGithubActions } from './github.js';
 import { criarCliente } from './http.js';
+import { ORIGEM_SENADO } from './senado.js';
 import { validar } from './validar.js';
 import { ArquivoManuais, casar, type VinculoManual } from './vinculo/casar.js';
 import { gravarVinculos } from './vinculo/gravar-vinculos.js';
@@ -70,7 +72,7 @@ async function main(): Promise<void> {
   const { ano, candidatos } = validar(ArquivoCandidatos, JSON.parse(await readFile(values.candidatos, 'utf8')), values.candidatos);
   const manuais: VinculoManual[] = validar(ArquivoManuais, JSON.parse(await readFile(values.manuais, 'utf8')), values.manuais);
 
-  const cliente = criarCliente({ tentativas: 5 });
+  const cliente = criarCliente({ tentativas: 5, origensPermitidas: [ORIGEM_CAMARA, ORIGEM_SENADO] });
   console.log('Baixando as listas da Câmara (legislaturas 55 a 58) e do Senado…');
   const lista = [...(await listaCamara(cliente)), ...(await listaSenado(cliente))];
   const resultado = casar(candidatos, lista, manuais);

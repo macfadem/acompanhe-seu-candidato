@@ -9,6 +9,7 @@ import type { Aviso, Coleta, Placar, Proposicao, Resultado, Votacao } from './ti
 import { resumirErros, validar } from './validar.js';
 
 export const SENADO_API = 'https://legis.senado.leg.br/dadosabertos';
+export const ORIGEM_SENADO = new URL(SENADO_API).origin;
 
 // --- Formato da API (resposta é um array na raiz, com os votos embutidos) ---
 

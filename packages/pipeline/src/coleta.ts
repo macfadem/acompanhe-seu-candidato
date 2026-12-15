@@ -1,9 +1,11 @@
-import { coletarCamara } from './camara.js';
+import { coletarCamara, ORIGEM_CAMARA } from './camara.js';
 import { validarData } from './datas.js';
 import { type ClienteHttp, criarCliente } from './http.js';
 import { juntarColetas, ordenarColeta } from './juntar.js';
-import { coletarSenado } from './senado.js';
+import { coletarSenado, ORIGEM_SENADO } from './senado.js';
 import type { Casa, Coleta } from './tipos.js';
+
+export const ORIGENS_OFICIAIS = [ORIGEM_CAMARA, ORIGEM_SENADO] as const;
 
 export interface OpcoesColeta {
   de: string;
@@ -16,7 +18,13 @@ export interface OpcoesColeta {
 
 /** Coleta votações nominais de plenário da Câmara e/ou do Senado no intervalo. */
 export async function coletar(opcoes: OpcoesColeta): Promise<Coleta> {
-  const { de, ate, casas = ['camara', 'senado'], concorrencia = 3, cliente = criarCliente() } = opcoes;
+  const {
+    de,
+    ate,
+    casas = ['camara', 'senado'],
+    concorrencia = 3,
+    cliente = criarCliente({ origensPermitidas: ORIGENS_OFICIAIS }),
+  } = opcoes;
   validarData(de);
   validarData(ate);
   const partes: Coleta[] = [];
