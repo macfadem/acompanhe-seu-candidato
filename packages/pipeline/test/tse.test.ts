@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { contarEleitos, lerCandidatos, resumoCandidatos } from '../src/tse/candidatos.js';
+import { contarEleitos, fonteTse, lerCandidatos, resumoCandidatos, urlDatasetTse } from '../src/tse/candidatos.js';
+import { conferirEleitos, tituloAnotacaoSituacao } from '../src/tse-cli.js';
 import { decodificarLatin1, linhasCsv } from '../src/tse/csv.js';
 import { gravarCandidatos } from '../src/tse/gravar-candidatos.js';
 import { ErroFormato } from '../src/validar.js';
@@ -123,12 +124,47 @@ describe('candidatos do TSE (guiado pelo cabeçalho)', () => {
 
   it('resumo para a página da execução: só contagens, com a fonte', () => {
     const md = resumoCandidatos(lerCandidatos(texto));
+    expect(md).toContain('## Candidatos do TSE 2026');
     expect(md).toContain('| ELEITO POR QP | 1 |');
     expect(md).toContain('| sem totalização (#NULO) | 1 |');
     expect(md).toContain('| MG | 2 / 3 | 1 / 1 |');
     expect(md).toContain('| SP | 0 / 2 | 0 / 1 |');
-    expect(md).toContain('Fonte: TSE');
+    expect(md).toContain(fonteTse(2026));
     expect(md).not.toContain('ANA FICTÍCIA'); // nenhum nome no resumo
+  });
+
+  it('suporta outros anos de eleição federal (ex.: 2030) e rejeita anos inválidos (ex.: 2028)', () => {
+    const linhas = [...linhasCsv(texto)];
+    const cab = linhas[0]!;
+    const iAno = cab.indexOf('ANO_ELEICAO');
+    const texto2030 = serializar([
+      cab,
+      ...linhas.slice(1).map((l) => l.map((v, i) => (i === iAno && v === '2026' ? '2030' : v))),
+    ]);
+    const leitura2030 = lerCandidatos(texto2030, 2030);
+    expect(leitura2030.ano).toBe(2030);
+    expect(leitura2030.candidatos).toHaveLength(7);
+    expect(leitura2030.candidatos.every((c) => c.ano === 2030)).toBe(true);
+
+    const md2030 = resumoCandidatos(leitura2030);
+    expect(md2030).toContain('## Candidatos do TSE 2030');
+    expect(md2030).toContain(urlDatasetTse(2030));
+    expect(md2030).not.toContain('2026');
+
+    expect(() => lerCandidatos(texto, 2028)).toThrow(/inválido/);
+    expect(() => urlDatasetTse(2028)).toThrow(/inválido/);
+  });
+
+  it('tse-cli: confere 54 senadores em 2026 e 27 em 2030 e gera avisos com o ano correto', () => {
+    expect(conferirEleitos(2026, { deputado_federal: 513, senador: 54 })).toBeNull();
+    expect(conferirEleitos(2026, { deputado_federal: 513, senador: 27 })).toContain('513 deputados federais e 54 senadores');
+
+    expect(conferirEleitos(2030, { deputado_federal: 513, senador: 27 })).toBeNull();
+    expect(conferirEleitos(2030, { deputado_federal: 513, senador: 54 })).toContain('513 deputados federais e 27 senadores');
+    expect(() => conferirEleitos(2028, { deputado_federal: 513, senador: 27 })).toThrow(/inválido/);
+
+    expect(tituloAnotacaoSituacao(2026, 'senador')).toBe('TSE 2026 — senador por situação');
+    expect(tituloAnotacaoSituacao(2030, 'deputado_federal')).toBe('TSE 2030 — deputado federal por situação');
   });
 });
 

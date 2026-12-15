@@ -1,36 +1,57 @@
 /**
- * Importa deputados federais e senadores de 2026 do arquivo de candidatos do TSE.
+ * Importa deputados federais e senadores do arquivo de candidatos do TSE.
  *
  *   npm run candidatos -- --arquivo /caminho/consulta_cand_2026_BRASIL.csv
+ *   npm run candidatos -- --arquivo /caminho/consulta_cand_2030_BRASIL.csv --ano 2030
  *   npm run candidatos -- --arquivo ... --gravar     (grava no banco; precisa de SUPABASE_DB_URL)
  *
- * O CSV sai de consulta_cand_2026.zip (https://dadosabertos.tse.jus.br/dataset/candidatos-2026).
+ * O CSV sai de consulta_cand_<ano>.zip (https://dadosabertos.tse.jus.br/dataset/candidatos-<ano>).
  * Fonte: TSE. Só dados públicos; CPF, título, e-mail e outros dados pessoais do arquivo não são lidos.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { eleicaoAtual, regrasEleicao, validarAnoEleicao } from './ciclo.js';
 import { conectar, explicarErroConexao, lerConfigConexao } from './conexao.js';
 import { anotacao, escreverResumoExecucao, noGithubActions } from './github.js';
-import { contarEleitos, contarPorSituacao, FONTE_TSE, lerCandidatos, resumoCandidatos } from './tse/candidatos.js';
+import { type CargoTse, contarEleitos, contarPorSituacao, fonteTse, lerCandidatos, resumoCandidatos } from './tse/candidatos.js';
 import { decodificarLatin1 } from './tse/csv.js';
 import { gravarCandidatos } from './tse/gravar-candidatos.js';
 
-const AJUDA = `Uso: npm run candidatos -- --arquivo consulta_cand_2026_BRASIL.csv [opções]
+const AJUDA = `Uso: npm run candidatos -- --arquivo consulta_cand_<ano>_BRASIL.csv [opções]
 
   --arquivo CAMINHO   CSV de candidatos do TSE (Latin-1, separado por ";")
-  --ano N             ano da eleição (padrão: 2026)
+  --ano N             ano da eleição federal (padrão: ciclo atual)
   --saida PASTA       onde gravar o JSON normalizado (padrão: dados)
   --gravar            grava no banco (SUPABASE_DB_URL e SUPABASE_DB_CA no ambiente)`;
 
-/** Em 2026: 513 deputados federais e 54 senadores (2/3 do Senado). */
-const ELEITOS_ESPERADOS = { deputado_federal: 513, senador: 54 } as const;
+/** Confere a contagem de eleitos contra as vagas esperadas do ciclo (513 deputados; 54 ou 27 senadores). */
+export function conferirEleitos(ano: number, eleitos: Record<CargoTse, number>): string | null {
+  const { eleitosEsperados } = regrasEleicao(ano);
+  if (
+    eleitos.deputado_federal !== eleitosEsperados.deputado_federal ||
+    eleitos.senador !== eleitosEsperados.senador
+  ) {
+    return (
+      `Eleitos diferentes do esperado (${eleitosEsperados.deputado_federal} deputados federais e ` +
+      `${eleitosEsperados.senador} senadores): ${eleitos.deputado_federal} e ${eleitos.senador}. ` +
+      'Pode haver candidatura sub judice — conferir.'
+    );
+  }
+  return null;
+}
+
+export function tituloAnotacaoSituacao(ano: number, cargo: CargoTse): string {
+  validarAnoEleicao(ano);
+  return `TSE ${ano} — ${cargo === 'senador' ? 'senador' : 'deputado federal'} por situação`;
+}
 
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
       arquivo: { type: 'string' },
-      ano: { type: 'string', default: '2026' },
+      ano: { type: 'string' },
       saida: { type: 'string', default: 'dados' },
       gravar: { type: 'boolean', default: false },
       ajuda: { type: 'boolean', short: 'h', default: false },
@@ -42,8 +63,7 @@ async function main(): Promise<void> {
     if (!values.ajuda) process.exitCode = 1;
     return;
   }
-  const ano = Number(values.ano);
-  if (!Number.isInteger(ano)) throw new Error('--ano deve ser um inteiro');
+  const ano = values.ano !== undefined ? validarAnoEleicao(Number(values.ano)) : eleicaoAtual();
 
   const leitura = lerCandidatos(decodificarLatin1(await readFile(values.arquivo)), ano);
   const eleitos = contarEleitos(leitura.candidatos);
@@ -54,15 +74,11 @@ async function main(): Promise<void> {
 
   await mkdir(values.saida, { recursive: true });
   const arquivoSaida = path.join(values.saida, `candidatos_tse_${ano}.json`);
-  const conteudo = { geradoEm: new Date().toISOString(), fonte: FONTE_TSE, ano, ...leitura };
+  const conteudo = { geradoEm: new Date().toISOString(), fonte: fonteTse(ano), ...leitura };
   await writeFile(arquivoSaida, `${JSON.stringify(conteudo, null, 2)}\n`, 'utf8');
   console.log(`Gravado em ${arquivoSaida}`);
 
-  const conferencia =
-    ano === 2026 &&
-    (eleitos.deputado_federal !== ELEITOS_ESPERADOS.deputado_federal || eleitos.senador !== ELEITOS_ESPERADOS.senador)
-      ? `Eleitos diferentes do esperado (513 deputados federais e 54 senadores): ${eleitos.deputado_federal} e ${eleitos.senador}. Pode haver candidatura sub judice — conferir.`
-      : null;
+  const conferencia = conferirEleitos(ano, eleitos);
   if (conferencia) console.warn(conferencia);
 
   let resumoBanco = '';
@@ -78,12 +94,12 @@ async function main(): Promise<void> {
   }
 
   if (noGithubActions()) {
-    await escreverResumoExecucao(`${resumoCandidatos(leitura)}${resumoBanco ? `\n${resumoBanco}\n` : ''}`);
+    await escreverResumoExecucao(`${resumoCandidatos(leitura, ano)}${resumoBanco ? `\n${resumoBanco}\n` : ''}`);
     for (const cargo of ['deputado_federal', 'senador'] as const) {
       const texto = contarPorSituacao(leitura.candidatos, cargo)
         .map(([situacao, n]) => `${situacao}: ${n}`)
         .join('\n');
-      console.log(anotacao('notice', texto, `TSE 2026 — ${cargo === 'senador' ? 'senador' : 'deputado federal'} por situação`));
+      console.log(anotacao('notice', texto, tituloAnotacaoSituacao(ano, cargo)));
     }
     if (leitura.avisos.length > 0) {
       console.log(anotacao('warning', leitura.avisos.map((a) => `${a.tipo}: ${a.detalhe}`).join('\n'), 'Candidatos TSE — avisos'));
@@ -92,7 +108,10 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((erro: unknown) => {
-  console.error(explicarErroConexao(erro));
-  process.exitCode = 1;
-});
+const executadoDiretamente = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (executadoDiretamente) {
+  main().catch((erro: unknown) => {
+    console.error(explicarErroConexao(erro));
+    process.exitCode = 1;
+  });
+}

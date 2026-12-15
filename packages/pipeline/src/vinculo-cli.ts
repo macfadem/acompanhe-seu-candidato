@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { ORIGEM_CAMARA } from './camara.js';
+import { legislaturaAtual, legislaturasPadrao } from './ciclo.js';
 import { conectar, explicarErroConexao, lerConfigConexao } from './conexao.js';
 import { anotacao, escreverResumoExecucao, noGithubActions } from './github.js';
 import { criarCliente } from './http.js';
@@ -21,16 +22,69 @@ import { validar } from './validar.js';
 import { ArquivoManuais, casar, type VinculoManual } from './vinculo/casar.js';
 import { gravarVinculos } from './vinculo/gravar-vinculos.js';
 import { listaCamara, listaSenado } from './vinculo/listas.js';
-import { contarPorCargo, eleitosSemVinculo, FONTES_VINCULO, resumoVinculos } from './vinculo/resumo.js';
+import { contarPorCargo, eleitosSemVinculo, fontesVinculo, resumoVinculos } from './vinculo/resumo.js';
 
 const MANUAIS_PADRAO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../vinculos-manuais.json');
 
-const AJUDA = `Uso: npm run vincular -- --candidatos dados/candidatos_tse_2026.json [opções]
+const AJUDA = `Uso: npm run vincular -- --candidatos dados/candidatos_tse_<ano>.json [opções]
 
-  --candidatos CAMINHO   saída de "npm run candidatos"
-  --manuais CAMINHO      ajustes revisados à mão (padrão: packages/pipeline/vinculos-manuais.json)
-  --saida PASTA          onde gravar o JSON (padrão: dados)
-  --gravar               grava no banco (SUPABASE_DB_URL e SUPABASE_DB_CA no ambiente)`;
+  --candidatos CAMINHO         saída de "npm run candidatos"
+  --manuais CAMINHO            ajustes revisados à mão (padrão: packages/pipeline/vinculos-manuais.json)
+  --legislatura-atual N        override da legislatura atual da Câmara (padrão: pela data de Brasília)
+  --legislaturas N,N,...       override das legislaturas da Câmara (padrão: 1 futura, atual e 2 anteriores)
+  --saida PASTA                onde gravar o JSON (padrão: dados)
+  --gravar                     grava no banco (SUPABASE_DB_URL e SUPABASE_DB_CA no ambiente)`;
+
+/** Resolve `--legislatura-atual` e `--legislaturas` com fallback determinístico pela data de Brasília. */
+export function resolverOpcoesLegislaturas(opcoes: {
+  legislaturaAtual?: string;
+  legislaturas?: string;
+  data?: string;
+}): { atual: number; legislaturas: number[] } {
+  let atual: number;
+  if (opcoes.legislaturaAtual !== undefined) {
+    const n = Number(opcoes.legislaturaAtual);
+    if (!/^\d+$/.test(opcoes.legislaturaAtual.trim()) || !Number.isInteger(n) || n <= 0) {
+      throw new Error(`--legislatura-atual inválida: "${opcoes.legislaturaAtual}" (use um inteiro positivo)`);
+    }
+    atual = n;
+  } else {
+    atual = legislaturaAtual(opcoes.data);
+  }
+
+  let legislaturas: number[];
+  if (opcoes.legislaturas !== undefined) {
+    const partes = opcoes.legislaturas
+      .split(',')
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+    if (partes.length === 0) {
+      throw new Error('--legislaturas não pode ser vazio (use inteiros positivos separados por vírgula, ex.: 56,57,58,59)');
+    }
+    const numeros = partes.map((p) => {
+      const n = Number(p);
+      if (!/^\d+$/.test(p) || !Number.isInteger(n) || n <= 0) {
+        throw new Error(`--legislaturas inválida: "${p}" (use inteiros positivos separados por vírgula)`);
+      }
+      return n;
+    });
+    legislaturas = [...new Set(numeros)].sort((a, b) => b - a);
+  } else {
+    legislaturas = legislaturasPadrao(atual);
+  }
+
+  return { atual, legislaturas };
+}
+
+/** Formata a lista de legislaturas para log (ex.: "legislaturas 55 a 58" ou "legislaturas 55, 57, 58"). */
+export function formatarFaixaLegislaturas(legislaturas: readonly number[]): string {
+  const ordenadas = [...new Set(legislaturas)].sort((a, b) => a - b);
+  if (ordenadas.length === 0) return 'sem legislaturas';
+  if (ordenadas.length === 1) return `legislatura ${ordenadas[0]}`;
+  const contigua = ordenadas.every((n, i) => i === 0 || n === ordenadas[i - 1]! + 1);
+  if (contigua) return `legislaturas ${ordenadas[0]} a ${ordenadas[ordenadas.length - 1]}`;
+  return `legislaturas ${ordenadas.join(', ')}`;
+}
 
 const ArquivoCandidatos = z.object({
   ano: z.number().int(),
@@ -57,6 +111,8 @@ async function main(): Promise<void> {
     options: {
       candidatos: { type: 'string' },
       manuais: { type: 'string', default: MANUAIS_PADRAO },
+      'legislatura-atual': { type: 'string' },
+      legislaturas: { type: 'string' },
       saida: { type: 'string', default: 'dados' },
       gravar: { type: 'boolean', default: false },
       ajuda: { type: 'boolean', short: 'h', default: false },
@@ -71,10 +127,14 @@ async function main(): Promise<void> {
 
   const { ano, candidatos } = validar(ArquivoCandidatos, JSON.parse(await readFile(values.candidatos, 'utf8')), values.candidatos);
   const manuais: VinculoManual[] = validar(ArquivoManuais, JSON.parse(await readFile(values.manuais, 'utf8')), values.manuais);
+  const { atual, legislaturas } = resolverOpcoesLegislaturas({
+    legislaturaAtual: values['legislatura-atual'],
+    legislaturas: values.legislaturas,
+  });
 
   const cliente = criarCliente({ tentativas: 5, origensPermitidas: [ORIGEM_CAMARA, ORIGEM_SENADO] });
-  console.log('Baixando as listas da Câmara (legislaturas 55 a 58) e do Senado…');
-  const lista = [...(await listaCamara(cliente)), ...(await listaSenado(cliente))];
+  console.log(`Baixando as listas da Câmara (${formatarFaixaLegislaturas(legislaturas)}) e do Senado…`);
+  const lista = [...(await listaCamara(cliente, { atual, legislaturas })), ...(await listaSenado(cliente))];
   const resultado = casar(candidatos, lista, manuais);
   const porCargo = contarPorCargo(candidatos, resultado);
   console.log(
@@ -87,7 +147,7 @@ async function main(): Promise<void> {
   const arquivo = path.join(values.saida, `vinculos_tse_${ano}.json`);
   const conteudo = {
     geradoEm: new Date().toISOString(),
-    fontes: FONTES_VINCULO,
+    fontes: fontesVinculo(ano),
     ano,
     listas: { camara: lista.filter((p) => p.casa === 'camara').length, senado: lista.filter((p) => p.casa === 'senado').length },
     ...resultado,
@@ -109,7 +169,7 @@ async function main(): Promise<void> {
   }
 
   if (noGithubActions()) {
-    await escreverResumoExecucao(`${resumoVinculos(candidatos, resultado)}${resumoBanco ? `\n${resumoBanco}\n` : ''}`);
+    await escreverResumoExecucao(`${resumoVinculos(candidatos, resultado, 40, ano)}${resumoBanco ? `\n${resumoBanco}\n` : ''}`);
     const linhas = (['deputado_federal', 'senador'] as const).map((cargo) => {
       const t = porCargo[cargo];
       return `${cargo === 'senador' ? 'Senador' : 'Deputado federal'}: ${t.eleitos} eleitos — ${t.naCasaDoCargo} com id na casa, ${t.soNaOutraCasa} só na outra casa, ${t.semVinculo} sem id, ${t.comSugestao} com sugestão`;
@@ -125,7 +185,10 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((erro: unknown) => {
-  console.error(explicarErroConexao(erro));
-  process.exitCode = 1;
-});
+const executadoDiretamente = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (executadoDiretamente) {
+  main().catch((erro: unknown) => {
+    console.error(explicarErroConexao(erro));
+    process.exitCode = 1;
+  });
+}
