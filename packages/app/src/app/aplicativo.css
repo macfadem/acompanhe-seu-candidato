@@ -467,6 +467,9 @@ cite {
 }
 
 .numero {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
   padding: var(--espaco-3) 0;
   border-bottom: 1px solid var(--linha);
 }
