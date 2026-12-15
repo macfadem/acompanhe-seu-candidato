@@ -13,7 +13,7 @@ import {
 } from '@acompanhe/pipeline/classificacao';
 import { ColetaLida, conferirReferencias } from './formato';
 import type {
-  FiltroDeVotacoes,
+  Casa,
   FonteDeDados,
   OrigemDosDados,
   Parlamentar,
@@ -69,12 +69,22 @@ export function paraBusca(texto: string): string {
 /** Busca com menos letras do que isso não filtra nada. */
 export const MINIMO_DA_BUSCA_DE_VOTACOES = 2;
 
+function termosDaBusca(busca: string): string[] | null {
+  const normalizada = paraBusca(busca);
+  if (!normalizada) return null;
+  const palavras = normalizada.split(' ');
+  let letras = 0;
+  for (const palavra of palavras) letras += palavra.length;
+  if (letras < MINIMO_DA_BUSCA_DE_VOTACOES) return null;
+  return palavras.map((palavra) => ` ${palavra}`);
+}
+
 /** Cada palavra da busca precisa começar alguma palavra do texto ("escola" acha "escolas"). */
 export function casaComBusca(texto: string, busca: string): boolean {
-  const palavras = paraBusca(busca).split(' ').filter(Boolean);
-  if (palavras.join('').length < MINIMO_DA_BUSCA_DE_VOTACOES) return true;
+  const termos = termosDaBusca(busca);
+  if (!termos) return true;
   const comEspaco = ` ${texto}`;
-  return palavras.every((palavra) => comEspaco.includes(` ${palavra}`));
+  return termos.every((termo) => comEspaco.includes(termo));
 }
 
 interface Classificada {
@@ -89,7 +99,7 @@ function classificar(v: Votacao): Classificada {
   return {
     tipo: tipoDaVotacao(v),
     temas: temasDaVotacao(v),
-    textoDeBusca: paraBusca(`${identificacao} ${p?.ementa ?? ''} ${v.descricao}`),
+    textoDeBusca: ` ${paraBusca(`${identificacao} ${p?.ementa ?? ''} ${v.descricao}`)}`,
   };
 }
 
@@ -133,16 +143,19 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
     if (!Number.isInteger(deslocamento) || deslocamento < 0) throw new RangeError(`deslocamento inválido: ${deslocamento}`);
   };
 
-  const classificacao = new Map(coleta.votacoes.map((v) => [v.id, classificar(v)]));
-  const passaNoFiltro = (v: Votacao, { casa, tipos, tema, busca }: FiltroDeVotacoes): boolean => {
-    const c = classificacao.get(v.id);
-    if (!c) return false;
-    if (casa && v.casa !== casa) return false;
-    if (tipos && !tipos.includes(c.tipo)) return false;
-    if (tema === OUTROS_ASSUNTOS ? c.temas.length > 0 : tema && !c.temas.includes(tema)) return false;
-    if (busca && !casaComBusca(c.textoDeBusca, busca)) return false;
-    return true;
-  };
+  interface VotacaoIndexada {
+    votacao: Votacao;
+    classificada: Classificada;
+  }
+  const votacoesPorCasa: Record<Casa, Votacao[]> = { camara: [], senado: [] };
+  const indexadasTodas: VotacaoIndexada[] = [];
+  const indexadasPorCasa: Record<Casa, VotacaoIndexada[]> = { camara: [], senado: [] };
+  for (const votacao of maisRecentes) {
+    const entrada: VotacaoIndexada = { votacao, classificada: classificar(votacao) };
+    indexadasTodas.push(entrada);
+    votacoesPorCasa[votacao.casa].push(votacao);
+    indexadasPorCasa[votacao.casa].push(entrada);
+  }
 
   const porProposicao = new Map<string, Votacao[]>();
   for (const v of [...maisRecentes].reverse()) {
@@ -181,11 +194,39 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
         .map((votacao) => ({ votacao, voto: votoPorVotacao.get(votacao.id) ?? null }))
         .reverse();
     },
-    async listarVotacoes({ limite = LIMITE_PADRAO, deslocamento = 0, ...filtro } = {}) {
+    async listarVotacoes({ limite = LIMITE_PADRAO, deslocamento = 0, casa, tipos, tema, busca } = {}) {
       conferirLimite(limite);
       conferirDeslocamento(deslocamento);
-      const todas = maisRecentes.filter((v) => passaNoFiltro(v, filtro));
-      return { itens: todas.slice(deslocamento, deslocamento + limite), total: todas.length };
+      const termos = busca ? termosDaBusca(busca) : null;
+      if (tipos === undefined && !tema && termos === null) {
+        const base = casa ? (votacoesPorCasa[casa] ?? []) : maisRecentes;
+        return { itens: base.slice(deslocamento, deslocamento + limite), total: base.length };
+      }
+      if (tipos !== undefined && tipos.length === 0) {
+        return { itens: [], total: 0 };
+      }
+      const candidatas = casa ? (indexadasPorCasa[casa] ?? []) : indexadasTodas;
+      const fim = deslocamento + limite;
+      const itens: Votacao[] = [];
+      let total = 0;
+      for (let i = 0; i < candidatas.length; i++) {
+        const { votacao, classificada } = candidatas[i]!;
+        if (tipos && !tipos.includes(classificada.tipo)) continue;
+        if (tema === OUTROS_ASSUNTOS ? classificada.temas.length > 0 : tema && !classificada.temas.includes(tema)) continue;
+        if (termos) {
+          let casou = true;
+          for (let j = 0; j < termos.length; j++) {
+            if (!classificada.textoDeBusca.includes(termos[j]!)) {
+              casou = false;
+              break;
+            }
+          }
+          if (!casou) continue;
+        }
+        if (total >= deslocamento && total < fim) itens.push(votacao);
+        total++;
+      }
+      return { itens, total };
     },
     async buscarVotacao(casa, idCasa) {
       const votacao = votacoes.get(`${casa}:${idCasa}`);
