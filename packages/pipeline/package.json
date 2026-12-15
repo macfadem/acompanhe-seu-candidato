@@ -12,7 +12,8 @@
     "./tipos": "./src/tipos.ts",
     "./arquivo-coleta": "./src/arquivo-coleta.ts",
     "./classificacao": "./src/classificacao.ts",
-    "./linhas": "./src/linhas.ts"
+    "./linhas": "./src/linhas.ts",
+    "./http": "./src/http.ts"
   },
   "scripts": {
     "votacoes": "tsx src/cli.ts",
