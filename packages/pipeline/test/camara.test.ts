@@ -316,4 +316,59 @@ describe('Câmara — coleta completa (cliente falso)', () => {
     });
     await expect(coletarCamara(cliente, '2026-06-17', '2026-06-17')).rejects.toThrow(/Formato inesperado/);
   });
+
+  it('busca /votos e /votacoes/{id} em paralelo numa única votação respeitando a concorrência', async () => {
+    const id = '2382675-97';
+    const cliente = clienteFalso(
+      {
+        [urlListaVotacoesCamara('2026-06-17', '2026-06-17')]: { dados: [item(id)], links: [] },
+        [urlVotosCamara(id)]: { dados: [] },
+        [urlVotacaoCamara(id)]: fixture('camara-votacao-2382675-97.json'),
+      },
+      20,
+    );
+    const coleta = await coletarCamara(cliente, '2026-06-17', '2026-06-17', 2);
+    expect(coleta.votacoes).toHaveLength(1);
+    expect(cliente.maxSimultaneas).toBe(2);
+  });
+
+  it('com concorrência 1, serializa /votos e /votacoes/{id} sem travar', async () => {
+    const id = '2382675-97';
+    const cliente = clienteFalso(
+      {
+        [urlListaVotacoesCamara('2026-06-17', '2026-06-17')]: { dados: [item(id)], links: [] },
+        [urlVotosCamara(id)]: { dados: [] },
+        [urlVotacaoCamara(id)]: fixture('camara-votacao-2382675-97.json'),
+      },
+      5,
+    );
+    const coleta = await coletarCamara(cliente, '2026-06-17', '2026-06-17', 1);
+    expect(coleta.votacoes).toHaveLength(1);
+    expect(cliente.maxSimultaneas).toBe(1);
+  });
+
+  it('ErroFormato prevalece quando /votos e /votacoes/{id} falham juntos', async () => {
+    const id = '2633410-8';
+    const clienteDetalheQuebrado = clienteFalso({
+      [urlListaVotacoesCamara('2026-06-17', '2026-06-17')]: { dados: [item(id)], links: [] },
+      [urlVotosCamara(id)]: new ErroHttp(500, urlVotosCamara(id)),
+      [urlVotacaoCamara(id)]: { dados: { id: 123 } },
+    });
+    const coleta1 = await coletarCamara(clienteDetalheQuebrado, '2026-06-17', '2026-06-17');
+    expect(coleta1.votacoes).toEqual([]);
+    expect(coleta1.avisos).toEqual([
+      expect.objectContaining({ tipo: 'formato_inesperado', votacaoId: `camara:${id}` }),
+    ]);
+
+    const clienteVotosQuebrados = clienteFalso({
+      [urlListaVotacoesCamara('2026-06-17', '2026-06-17')]: { dados: [item(id)], links: [] },
+      [urlVotosCamara(id)]: { dados: [{ tipoVoto: 1 }] },
+      [urlVotacaoCamara(id)]: new ErroHttp(500, urlVotacaoCamara(id)),
+    });
+    const coleta2 = await coletarCamara(clienteVotosQuebrados, '2026-06-17', '2026-06-17');
+    expect(coleta2.votacoes).toEqual([]);
+    expect(coleta2.avisos).toEqual([
+      expect.objectContaining({ tipo: 'formato_inesperado', votacaoId: `camara:${id}` }),
+    ]);
+  });
 });
