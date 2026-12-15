@@ -1,5 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
+vi.mock('@acompanhe/pipeline/classificacao', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@acompanhe/pipeline/classificacao')>();
+  return {
+    ...original,
+    tipoDaVotacao: vi.fn(original.tipoDaVotacao),
+    temasDaVotacao: vi.fn(original.temasDaVotacao),
+    normalizarTexto: vi.fn(original.normalizarTexto),
+  };
+});
+
+import * as classificacao from '@acompanhe/pipeline/classificacao';
 import { casaComBusca, compararMaisRecentePrimeiro, criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
+import { conferirReferencias } from '../src/fontes/formato';
 import { coleta, parlamentar, votacao, voto } from './apoio';
 
 const origem = { tipo: 'exemplo' } as const;
@@ -256,5 +268,66 @@ describe('compararMaisRecentePrimeiro', () => {
     const b = { votacao: votacao('camara:2-1', '2026-10-01'), voto: voto('camara:2-1', 'camara:1') };
     expect([a, b].sort(compararMaisRecentePrimeiro).map((i) => i.votacao.id)).toEqual(['camara:2-1', 'camara:1-1']);
     expect([b, a].sort(compararMaisRecentePrimeiro).map((i) => i.votacao.id)).toEqual(['camara:2-1', 'camara:1-1']);
+  });
+});
+
+describe('classificação preguiçosa e atalhos', () => {
+  const criarColetaTeste = () =>
+    coleta({
+      parlamentares: [parlamentar('camara:1', 'Ana'), parlamentar('senado:2', 'Bruno')],
+      votacoes: [
+        votacao('camara:1-1', '2026-10-01', { descricao: 'Aprovado o Projeto de Lei nº 10, de 2026.' }),
+        votacao('camara:1-2', '2026-10-02', { descricao: 'Aprovada a Redação Final.' }),
+        votacao('senado:2-1', '2026-10-03', { descricao: 'Votação nominal do Projeto de Lei nº 2.338, de 2026.' }),
+      ],
+    });
+
+  it('não classifica nada na inicialização nem ao listar parlamentares', async () => {
+    vi.clearAllMocks();
+    const fonte = criarFonteDaColeta(criarColetaTeste(), origem);
+    await fonte.listarParlamentares();
+    expect(classificacao.tipoDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.normalizarTexto).not.toHaveBeenCalled();
+  });
+
+  it('filtra por casa sem classificar e por tipo sem calcular temas nem busca', async () => {
+    vi.clearAllMocks();
+    const fonte = criarFonteDaColeta(criarColetaTeste(), origem);
+
+    await fonte.listarVotacoes({ casa: 'camara' });
+    expect(classificacao.tipoDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.normalizarTexto).not.toHaveBeenCalled();
+
+    await fonte.listarVotacoes({ casa: 'senado', tipos: ['decisao'] });
+    expect(classificacao.tipoDaVotacao).toHaveBeenCalledTimes(1);
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.normalizarTexto).not.toHaveBeenCalled();
+
+    await fonte.listarVotacoes({ tipos: ['decisao'] });
+    // senado:2-1 já estava em cache; só calcula as 2 da câmara
+    expect(classificacao.tipoDaVotacao).toHaveBeenCalledTimes(3);
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.normalizarTexto).not.toHaveBeenCalled();
+  });
+
+  it('normaliza o termo de busca uma vez por chamada e reutiliza o texto de busca memoizado', async () => {
+    vi.clearAllMocks();
+    const fonte = criarFonteDaColeta(criarColetaTeste(), origem);
+
+    // 1 chamada de paraBusca para o termo + 3 chamadas para as 3 votações = 4
+    await fonte.listarVotacoes({ busca: 'PL 2338' });
+    expect(classificacao.normalizarTexto).toHaveBeenCalledTimes(4);
+    expect(classificacao.tipoDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+
+    // Na segunda chamada, só o novo termo é normalizado (1 chamada; as 3 votações vêm do cache)
+    await fonte.listarVotacoes({ busca: 'Redacao' });
+    expect(classificacao.normalizarTexto).toHaveBeenCalledTimes(5);
+  });
+
+  it('conferirReferencias retorna vazio imediatamente quando não há votos', () => {
+    expect(conferirReferencias(criarColetaTeste())).toEqual([]);
   });
 });
