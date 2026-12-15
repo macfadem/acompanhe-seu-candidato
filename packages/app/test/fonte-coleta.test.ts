@@ -1,5 +1,17 @@
-import { describe, expect, it } from 'vitest';
-import { compararMaisRecentePrimeiro, criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('@acompanhe/pipeline/classificacao', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@acompanhe/pipeline/classificacao')>();
+  return {
+    ...original,
+    tipoDaVotacao: vi.fn(original.tipoDaVotacao),
+    temasDaVotacao: vi.fn(original.temasDaVotacao),
+    normalizarTexto: vi.fn(original.normalizarTexto),
+  };
+});
+
+import * as classificacao from '@acompanhe/pipeline/classificacao';
+import { casaComBusca, compararMaisRecentePrimeiro, criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
+import { conferirReferencias } from '../src/fontes/formato';
 import { coleta, parlamentar, votacao, voto } from './apoio';
 
 const origem = { tipo: 'exemplo' } as const;
@@ -196,9 +208,50 @@ describe('filtros da lista de votações e votações da mesma proposição', ()
     const segunda = await fonte.listarVotacoes({ limite: 3, deslocamento: 3 });
     expect(segunda.itens.map((v) => v.id)).toEqual(['camara:2-1', 'camara:1-3', 'camara:1-2']);
     expect(segunda.total).toBe(7);
-    expect((await fonte.listarVotacoes({ limite: 3, deslocamento: 9 })).itens).toEqual([]);
+    expect(await fonte.listarVotacoes({ limite: 3, deslocamento: 9 })).toEqual({ itens: [], total: 7 });
     await expect(fonte.listarVotacoes({ deslocamento: -1 })).rejects.toThrow(RangeError);
     await expect(fonte.listarVotacoes({ deslocamento: 1.5 })).rejects.toThrow(RangeError);
+  });
+
+  it('fatia por casa sem outros filtros e devolve o total exato com limite 1 ou deslocamento além do fim', async () => {
+    const camara1 = await fonte.listarVotacoes({ casa: 'camara', limite: 1 });
+    expect(camara1.itens.map((v) => v.id)).toEqual(['camara:3-1']);
+    expect(camara1.total).toBe(5);
+
+    const senado1 = await fonte.listarVotacoes({ casa: 'senado', limite: 1 });
+    expect(senado1.itens.map((v) => v.id)).toEqual(['senado:10']);
+    expect(senado1.total).toBe(2);
+
+    const camaraPagina2 = await fonte.listarVotacoes({ casa: 'camara', limite: 2, deslocamento: 2 });
+    expect(camaraPagina2.itens.map((v) => v.id)).toEqual(['camara:1-3', 'camara:1-2']);
+    expect(camaraPagina2.total).toBe(5);
+
+    expect(await fonte.listarVotacoes({ casa: 'senado', limite: 2, deslocamento: 5 })).toEqual({ itens: [], total: 2 });
+  });
+
+  it('trata busca curta ou só pontuação como inativa e tipos vazio como zero resultados', async () => {
+    expect((await fonte.listarVotacoes({ busca: 'x', casa: 'senado', limite: 1 })).total).toBe(2);
+    expect((await fonte.listarVotacoes({ busca: '!!!', casa: 'camara' })).total).toBe(5);
+    expect((await fonte.listarVotacoes({ busca: '   ' })).total).toBe(7);
+    expect(await fonte.listarVotacoes({ tipos: [] })).toEqual({ itens: [], total: 0 });
+    expect(await fonte.listarVotacoes({ tipos: [], busca: 'escola' })).toEqual({ itens: [], total: 0 });
+  });
+
+  it('normaliza o texto da busca apenas uma vez por consulta e mantém casaComBusca compatível', async () => {
+    const normalizeSpy = vi.spyOn(String.prototype, 'normalize');
+    try {
+      const resultado = await fonte.listarVotacoes({ busca: 'inteligência artificial', limite: 10 });
+      expect(resultado.itens.map((v) => v.id)).toEqual(['senado:10', 'camara:1-3', 'camara:1-2', 'camara:1-1']);
+      expect(resultado.total).toBe(4);
+      expect(normalizeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      normalizeSpy.mockRestore();
+    }
+
+    expect(casaComBusca('pl 2338 2026 inteligencia artificial', 'Inteligência Artificial')).toBe(true);
+    expect(casaComBusca('pl 10 2026 escolas publicas', 'escola')).toBe(true);
+    expect(casaComBusca('pl 10 2026 escolas publicas', 'saude')).toBe(false);
+    expect(casaComBusca('pl 10 2026 escolas publicas', 'x')).toBe(true);
   });
 
   it('detalhe: as votações da mesma proposição na mesma casa, da mais antiga para a mais recente', async () => {
@@ -215,5 +268,66 @@ describe('compararMaisRecentePrimeiro', () => {
     const b = { votacao: votacao('camara:2-1', '2026-10-01'), voto: voto('camara:2-1', 'camara:1') };
     expect([a, b].sort(compararMaisRecentePrimeiro).map((i) => i.votacao.id)).toEqual(['camara:2-1', 'camara:1-1']);
     expect([b, a].sort(compararMaisRecentePrimeiro).map((i) => i.votacao.id)).toEqual(['camara:2-1', 'camara:1-1']);
+  });
+});
+
+describe('classificação preguiçosa e atalhos', () => {
+  const criarColetaTeste = () =>
+    coleta({
+      parlamentares: [parlamentar('camara:1', 'Ana'), parlamentar('senado:2', 'Bruno')],
+      votacoes: [
+        votacao('camara:1-1', '2026-10-01', { descricao: 'Aprovado o Projeto de Lei nº 10, de 2026.' }),
+        votacao('camara:1-2', '2026-10-02', { descricao: 'Aprovada a Redação Final.' }),
+        votacao('senado:2-1', '2026-10-03', { descricao: 'Votação nominal do Projeto de Lei nº 2.338, de 2026.' }),
+      ],
+    });
+
+  it('não classifica nada na inicialização nem ao listar parlamentares', async () => {
+    vi.clearAllMocks();
+    const fonte = criarFonteDaColeta(criarColetaTeste(), origem);
+    await fonte.listarParlamentares();
+    expect(classificacao.tipoDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.normalizarTexto).not.toHaveBeenCalled();
+  });
+
+  it('filtra por casa sem classificar e por tipo sem calcular temas nem busca', async () => {
+    vi.clearAllMocks();
+    const fonte = criarFonteDaColeta(criarColetaTeste(), origem);
+
+    await fonte.listarVotacoes({ casa: 'camara' });
+    expect(classificacao.tipoDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.normalizarTexto).not.toHaveBeenCalled();
+
+    await fonte.listarVotacoes({ casa: 'senado', tipos: ['decisao'] });
+    expect(classificacao.tipoDaVotacao).toHaveBeenCalledTimes(1);
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.normalizarTexto).not.toHaveBeenCalled();
+
+    await fonte.listarVotacoes({ tipos: ['decisao'] });
+    // senado:2-1 já estava em cache; só calcula as 2 da câmara
+    expect(classificacao.tipoDaVotacao).toHaveBeenCalledTimes(3);
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.normalizarTexto).not.toHaveBeenCalled();
+  });
+
+  it('normaliza o termo de busca uma vez por chamada e reutiliza o texto de busca memoizado', async () => {
+    vi.clearAllMocks();
+    const fonte = criarFonteDaColeta(criarColetaTeste(), origem);
+
+    // 1 chamada de paraBusca para o termo + 3 chamadas para as 3 votações = 4
+    await fonte.listarVotacoes({ busca: 'PL 2338' });
+    expect(classificacao.normalizarTexto).toHaveBeenCalledTimes(4);
+    expect(classificacao.tipoDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+
+    // Na segunda chamada, só o novo termo é normalizado (1 chamada; as 3 votações vêm do cache)
+    await fonte.listarVotacoes({ busca: 'Redacao' });
+    expect(classificacao.normalizarTexto).toHaveBeenCalledTimes(5);
+  });
+
+  it('conferirReferencias retorna vazio imediatamente quando não há votos', () => {
+    expect(conferirReferencias(criarColetaTeste())).toEqual([]);
   });
 });

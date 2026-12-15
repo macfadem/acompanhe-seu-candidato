@@ -1,5 +1,6 @@
 import { paraLinhasBanco } from './linhas.js';
 import type { Coleta } from './tipos.js';
+import { emTransacao } from './transacao.js';
 
 /**
  * O mínimo que a gravação precisa de uma conexão Postgres. Serve tanto para o
@@ -113,8 +114,7 @@ export async function gravarColeta(
   const nominais = new Set(coleta.votacoes.filter((v) => v.nominal).map((v) => v.id));
   const votosNovos = linhas.voto.filter((v) => nominais.has(v.votacao_id));
 
-  await db.query('begin');
-  try {
+  return emTransacao(db, async () => {
     await emLotes(db, 'parlamentar', linhas.parlamentar, ATUALIZA_PARLAMENTAR, tamanhoLote);
     const retorno = (await emLotes(db, 'votacao', linhas.votacao, ATUALIZA_VOTACAO, tamanhoLote)) as Array<{
       nova: boolean;
@@ -123,7 +123,6 @@ export async function gravarColeta(
       await db.query('delete from public.voto where votacao_id = any($1::text[])', [[...nominais]]);
     }
     await emLotes(db, 'voto', votosNovos, '', tamanhoLote);
-    await db.query('commit');
 
     const novas = retorno.filter((r) => r.nova).length;
     return {
@@ -133,8 +132,5 @@ export async function gravarColeta(
       votacoesMantidas: linhas.votacao.length - retorno.length,
       votos: votosNovos.length,
     };
-  } catch (erro) {
-    await db.query('rollback');
-    throw erro;
-  }
+  });
 }

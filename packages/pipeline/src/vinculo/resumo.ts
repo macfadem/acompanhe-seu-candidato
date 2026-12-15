@@ -1,8 +1,14 @@
+import { eleicaoAtual } from '../ciclo.js';
 import { celulaMarkdown, escaparMarkdown } from '../github.js';
 import type { CargoTse, CandidatoTse } from '../tse/candidatos.js';
 import { eleito, type ResultadoVinculo } from './casar.js';
 
-export const FONTES_VINCULO = 'Fontes: TSE (candidatos 2026, CC-BY), Câmara dos Deputados e Senado Federal — Dados Abertos';
+export function fontesVinculo(ano: number): string {
+  return `Fontes: TSE (candidatos ${ano}, CC-BY), Câmara dos Deputados e Senado Federal — Dados Abertos`;
+}
+
+/** @deprecated Use `fontesVinculo(ano)` para manter o ano correto. */
+export const FONTES_VINCULO = fontesVinculo(2026);
 
 const CASA_DO_CARGO: Record<CargoTse, 'camara' | 'senado'> = { deputado_federal: 'camara', senador: 'senado' };
 const NOME_CARGO: Record<CargoTse, string> = { deputado_federal: 'Deputado federal', senador: 'Senador' };
@@ -47,7 +53,13 @@ export function eleitosSemVinculo(candidatos: readonly CandidatoTse[], r: Result
     .map((c) => ({ sqCandidato: c.sqCandidato, cargo: c.cargo, uf: c.uf, nomeUrna: c.nomeUrna, partido: c.partido }));
 }
 
-export function resumoVinculos(candidatos: readonly CandidatoTse[], r: ResultadoVinculo, maxSugestoes = 40): string {
+export function resumoVinculos(
+  candidatos: readonly CandidatoTse[],
+  r: ResultadoVinculo,
+  maxSugestoes = 40,
+  ano?: number,
+): string {
+  const anoRef = ano ?? candidatos[0]?.ano ?? eleicaoAtual();
   const porCargo = contarPorCargo(candidatos, r);
   const linhas = ['## Vínculo TSE ↔ Câmara/Senado', ''];
   linhas.push(
@@ -80,6 +92,6 @@ export function resumoVinculos(candidatos: readonly CandidatoTse[], r: Resultado
   if (r.manuaisSemCandidato.length > 0) {
     linhas.push(`Ajustes manuais sem candidato no arquivo do TSE: ${r.manuaisSemCandidato.map(escaparMarkdown).join(', ')}`, '');
   }
-  linhas.push(`_${FONTES_VINCULO}._`, '');
+  linhas.push(`_${fontesVinculo(anoRef)}._`, '');
   return linhas.join('\n');
 }

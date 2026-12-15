@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type ClienteHttpTexto, ErroHttp } from '../src/http.js';
 import { lerCandidatos } from '../src/tse/candidatos.js';
 import { decodificarLatin1 } from '../src/tse/csv.js';
@@ -18,7 +18,8 @@ import {
   type ParlamentarLista,
   SENADO_LISTA_ATUAL,
 } from '../src/vinculo/listas.js';
-import { contarPorCargo, resumoVinculos } from '../src/vinculo/resumo.js';
+import { contarPorCargo, fontesVinculo, resumoVinculos } from '../src/vinculo/resumo.js';
+import { formatarFaixaLegislaturas, resolverOpcoesLegislaturas } from '../src/vinculo-cli.js';
 import { clienteFalso } from './apoio.js';
 import { bancoEmMemoria, contar } from './banco-apoio.js';
 
@@ -137,6 +138,39 @@ describe('listas oficiais', () => {
     await expect(listaCamara(quebrada, { legislaturas: [57], atual: 57 })).rejects.toThrow(/HTTP 400/);
   });
 
+  it('virada da 58ª legislatura: em 2027-01-31 a 58ª é futura; em 2027-02-01 vira atual com trava de 513 e erro 4xx estrito', async () => {
+    const base = clienteListas();
+    const sem58: ClienteHttpTexto = {
+      ...base,
+      getJson: async (url: string) => {
+        if (url.includes('idLegislatura=58') || url.includes('idLegislatura=59')) {
+          return Promise.reject(new ErroHttp(400, url));
+        }
+        if (url.includes('idLegislatura=55')) return { dados: [], links: [] };
+        return base.getJson(url);
+      },
+    };
+    // Em 2027-01-31 a legislatura atual ainda é 57: 4xx na 58ª é ignorado.
+    const emJan = await listaCamara(sem58, { data: '2027-01-31', minimoNaAtual: 4 });
+    expect(emJan.length).toBeGreaterThanOrEqual(4);
+
+    // Em 2027-02-01 a legislatura atual passa a ser 58: 4xx na 58ª falha (não é mais futura).
+    await expect(listaCamara(sem58, { data: '2027-02-01' })).rejects.toThrow(/HTTP 400/);
+
+    // Em 2027-02-01 com resposta incompleta na 58ª (menos de 513 deputados): falha com trava de 513.
+    const incompleta58: ClienteHttpTexto = {
+      ...base,
+      getJson: async (url: string) => {
+        if (url.includes('idLegislatura=59')) return Promise.reject(new ErroHttp(404, url));
+        if (url.includes('idLegislatura=58')) {
+          return { dados: [deputado(2001, 'Novata', 'BA', 'PXC', 58)], links: [] };
+        }
+        return base.getJson(url);
+      },
+    };
+    await expect(listaCamara(incompleta58, { data: '2027-02-01' })).rejects.toThrow(/só 1 deputados na legislatura 58 \(esperado ≥ 513\)/);
+  });
+
   it('lista menor que o esperado é erro (nunca apaga vínculos por resposta incompleta)', async () => {
     await expect(listaCamara(clienteListas(), { legislaturas: [57], atual: 57, minimoNaAtual: 513 })).rejects.toThrow(/só 4 deputados/);
     await expect(listaSenado(clienteListas())).rejects.toThrow(/só 2 senadores/);
@@ -232,12 +266,35 @@ describe('casamento por nome civil + UF', () => {
     expect(() => validar(ArquivoManuais, arquivo, 'vinculos-manuais.json')).not.toThrow();
   });
 
-  it('resumo: contagens, sugestões com dados públicos e fontes', async () => {
-    const md = resumoVinculos(candidatos, casar(candidatos, await listas()));
-    expect(md).toContain('| Deputado federal | 2 | 1 | 0 | 1 | 1 |');
-    expect(md).toContain('| Senador | 1 | 0 | 1 | 0 | 0 |');
-    expect(md).toContain('Bruno do Povo \\(PXB-MG\\), Câmara 1002');
-    expect(md).toContain('Fontes: TSE');
+  it('resumo: contagens, sugestões com dados públicos e fontes dinâmicas por ano', async () => {
+    const r = casar(candidatos, await listas());
+    const md2026 = resumoVinculos(candidatos, r);
+    expect(md2026).toContain('| Deputado federal | 2 | 1 | 0 | 1 | 1 |');
+    expect(md2026).toContain('| Senador | 1 | 0 | 1 | 0 | 0 |');
+    expect(md2026).toContain('Bruno do Povo \\(PXB-MG\\), Câmara 1002');
+    expect(md2026).toContain('Fontes: TSE (candidatos 2026, CC-BY)');
+
+    const candidatos2030 = candidatos.map((c) => ({ ...c, ano: 2030 }));
+    const md2030 = resumoVinculos(candidatos2030, r);
+    expect(md2030).toContain(fontesVinculo(2030));
+    expect(md2030).not.toContain('candidatos 2026');
+  });
+
+  it('vinculo-cli: resolve overrides de legislatura e formata faixas dinamicamente', () => {
+    expect(resolverOpcoesLegislaturas({ data: '2027-01-31' })).toEqual({ atual: 57, legislaturas: [58, 57, 56, 55] });
+    expect(resolverOpcoesLegislaturas({ data: '2027-02-01' })).toEqual({ atual: 58, legislaturas: [59, 58, 57, 56] });
+    expect(resolverOpcoesLegislaturas({ legislaturaAtual: '58' })).toEqual({ atual: 58, legislaturas: [59, 58, 57, 56] });
+    expect(resolverOpcoesLegislaturas({ legislaturaAtual: '58', legislaturas: '56,57,58,59' })).toEqual({
+      atual: 58,
+      legislaturas: [59, 58, 57, 56],
+    });
+    expect(() => resolverOpcoesLegislaturas({ legislaturaAtual: '0' })).toThrow(/inválida/);
+    expect(() => resolverOpcoesLegislaturas({ legislaturas: '57,abc' })).toThrow(/inválida/);
+
+    expect(formatarFaixaLegislaturas([58, 57, 56, 55])).toBe('legislaturas 55 a 58');
+    expect(formatarFaixaLegislaturas([59, 58, 57, 56])).toBe('legislaturas 56 a 59');
+    expect(formatarFaixaLegislaturas([58])).toBe('legislatura 58');
+    expect(formatarFaixaLegislaturas([55, 57, 58])).toBe('legislaturas 55, 57, 58');
   });
 
   it('escapa pipes e links em sugestões e ajustes manuais sem candidato no resumo', () => {
@@ -268,6 +325,9 @@ describe('gravação dos vínculos (Postgres em memória com as migrações)', (
     db = await bancoEmMemoria();
     await gravarCandidatos(db, candidatos);
   }, 60_000);
+  afterAll(async () => {
+    await db?.close();
+  });
 
   it('substitui os vínculos do ano numa transação; anônimo só lê', async () => {
     const { vinculos } = casar(candidatos, await listas());
