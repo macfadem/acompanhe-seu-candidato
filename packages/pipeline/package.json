@@ -9,12 +9,25 @@
     "node": ">=22.12"
   },
   "exports": {
-    "./tipos": "./src/tipos.ts",
-    "./arquivo-coleta": "./src/arquivo-coleta.ts",
-    "./classificacao": "./src/classificacao.ts",
-    "./linhas": "./src/linhas.ts"
+    "./tipos": {
+      "types": "./dist/tipos.d.ts",
+      "default": "./dist/tipos.js"
+    },
+    "./arquivo-coleta": {
+      "types": "./dist/arquivo-coleta.d.ts",
+      "default": "./dist/arquivo-coleta.js"
+    },
+    "./classificacao": {
+      "types": "./dist/classificacao.d.ts",
+      "default": "./dist/classificacao.js"
+    },
+    "./linhas": {
+      "types": "./dist/linhas.d.ts",
+      "default": "./dist/linhas.js"
+    }
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "votacoes": "tsx src/cli.ts",
     "spike:noticias": "tsx src/spike-noticias.ts",
     "migrar": "tsx src/banco-cli.ts migrar",

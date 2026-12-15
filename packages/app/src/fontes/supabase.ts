@@ -8,8 +8,8 @@
  * (`criarFonteDaColeta`). Os votos, que são a maior tabela, vêm sob demanda: os de um
  * parlamentar ou os de uma votação.
  */
-import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
-import { z } from 'zod';
+import { LinhaParlamentar, LinhaVotacao, LinhaVoto } from '@acompanhe/pipeline/linhas';
+import type { z } from 'zod';
 import { compararMaisRecentePrimeiro, criarFonteDaColeta, lerColeta } from './coleta';
 import type { ColetaLida } from './formato';
 import type {
@@ -74,59 +74,15 @@ export function configuracaoDoSupabase(ambiente: Ambiente): ConfiguracaoDoSupaba
 
 // Linhas das tabelas (supabase/migrations) ---------------------------------------------------
 
-const linhaParlamentar = z.object({
-  id: z.string(),
-  casa: z.enum(['camara', 'senado']),
-  id_casa: z.string(),
-  nome: z.string(),
-  partido: z.string().nullable(),
-  uf: z.string().nullable(),
-  referencia_data: z.string(),
-});
-
-const linhaVotacao = z.object({
-  id: z.string(),
-  casa: z.enum(['camara', 'senado']),
-  id_casa: z.string(),
-  data: z.string(),
-  data_hora: z.string().nullable(),
-  orgao: z.string(),
-  descricao: z.string(),
-  resultado: z.string(),
-  secreta: z.boolean(),
-  nominal: z.boolean(),
-  proposicao_sigla: z.string().nullable(),
-  proposicao_numero: z.string().nullable(),
-  proposicao_ano: z.number().nullable(),
-  proposicao_ementa: z.string().nullable(),
-  proposicao_id_casa: z.string().nullable(),
-  proposicao_url: z.string().nullable(),
-  placar_sim: z.number().nullable(),
-  placar_nao: z.number().nullable(),
-  placar_abstencao: z.number().nullable(),
-  url_fonte: z.string(),
-  url_api: z.string(),
-});
-
-const linhaVoto = z.object({
-  votacao_id: z.string(),
-  parlamentar_id: z.string(),
-  categoria: z.enum(CATEGORIAS_VOTO),
-  valor_original: z.string().nullable(),
-  motivo: z.string().nullable(),
-  partido: z.string().nullable(),
-  uf: z.string().nullable(),
-});
-
 type Parlamentar = ColetaLida['parlamentares'][number];
 type Votacao = ColetaLida['votacoes'][number];
 type Voto = ColetaLida['votos'][number];
 
-function parlamentarDaLinha(l: z.infer<typeof linhaParlamentar>): Parlamentar {
+function parlamentarDaLinha(l: LinhaParlamentar): Parlamentar {
   return { id: l.id, casa: l.casa, idCasa: l.id_casa, nome: l.nome, partido: l.partido, uf: l.uf, referenciaData: l.referencia_data };
 }
 
-function votacaoDaLinha(l: z.infer<typeof linhaVotacao>): unknown {
+function votacaoDaLinha(l: LinhaVotacao): unknown {
   return {
     id: l.id,
     casa: l.casa,
@@ -151,7 +107,7 @@ function votacaoDaLinha(l: z.infer<typeof linhaVotacao>): unknown {
   };
 }
 
-function votoDaLinha(l: z.infer<typeof linhaVoto>): Voto {
+function votoDaLinha(l: LinhaVoto): Voto {
   return {
     votacaoId: l.votacao_id,
     parlamentarId: l.parlamentar_id,
@@ -228,8 +184,8 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
     const [brutosP, brutosV] = await Promise.all([lerTabela('parlamentar', '', 'id'), lerTabela('votacao', '', 'id')]);
     const coleta = lerColeta(
       {
-        parlamentares: lerLinhas(linhaParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha),
-        votacoes: lerLinhas(linhaVotacao, 'votacao', brutosV).map(votacaoDaLinha),
+        parlamentares: lerLinhas(LinhaParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha),
+        votacoes: lerLinhas(LinhaVotacao, 'votacao', brutosV).map(votacaoDaLinha),
         votos: [],
       },
       'os dados do Supabase',
@@ -260,7 +216,7 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   async function votosDo(coluna: 'parlamentar_id' | 'votacao_id', id: string): Promise<Voto[]> {
     const ordem = coluna === 'parlamentar_id' ? 'votacao_id' : 'parlamentar_id';
     const brutos = await lerTabela('voto', `&${coluna}=eq.${encodeURIComponent(id)}`, ordem);
-    return lerLinhas(linhaVoto, 'voto', brutos).map(votoDaLinha);
+    return lerLinhas(LinhaVoto, 'voto', brutos).map(votoDaLinha);
   }
 
   return {

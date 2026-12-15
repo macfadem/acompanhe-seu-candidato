@@ -12,15 +12,16 @@
     "packages/*"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm test --workspaces --if-present",
+    "build:pacotes": "npm run build -w @acompanhe/pipeline -w @acompanhe/colinha",
+    "typecheck": "npm run build:pacotes && npm run typecheck --workspaces --if-present",
+    "test": "npm run build:pacotes && npm test --workspaces --if-present",
     "votacoes": "npm run votacoes -w @acompanhe/pipeline --",
     "spike:noticias": "npm run spike:noticias -w @acompanhe/pipeline --",
     "migrar": "npm run migrar -w @acompanhe/pipeline --",
     "gravar": "npm run gravar -w @acompanhe/pipeline --",
     "candidatos": "npm run candidatos -w @acompanhe/pipeline --",
     "vincular": "npm run vincular -w @acompanhe/pipeline --",
-    "site": "npm run dev -w @acompanhe/app",
-    "site:build": "npm run build -w @acompanhe/app"
+    "site": "npm run build:pacotes && npm run dev -w @acompanhe/app",
+    "site:build": "npm run build:pacotes && npm run build -w @acompanhe/app"
   }
 }

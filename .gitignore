@@ -1,4 +1,5 @@
 node_modules/
+dist/
 dados/
 coverage/
 .env

@@ -3,10 +3,8 @@
  * parlamentares: o **tipo** (o que estava em votação) e os **temas** (palavras da ementa).
  * Não usa IA e não avalia o mérito. Serve ao site (filtros e etiquetas) e aos próximos jobs
  * (resumo semanal e alertas). As regras aparecem por extenso na página "Como funciona".
- *
- * Este arquivo não importa nada em tempo de execução: o site o lê direto do código-fonte, e o
- * Turbopack não resolve `./vizinho.js` para `.ts` (ver packages/app/src/fontes/formato.ts).
  */
+import { chave } from './texto.js';
 import type { Votacao } from './tipos.js';
 
 /**
@@ -24,14 +22,7 @@ export type TipoDeVotacao = (typeof TIPOS_DE_VOTACAO)[number];
 export type VotacaoParaClassificar = Pick<Votacao, 'descricao' | 'proposicao'>;
 
 /** Sem acento, minúsculas e espaços simples: a forma em que todas as regras abaixo comparam. */
-export function normalizarTexto(texto: string): string {
-  return texto
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+export const normalizarTexto = chave;
 
 /**
  * O começo da descrição oficial antes do objeto da votação: "Votação nominal do/da/dos/das"
