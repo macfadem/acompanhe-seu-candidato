@@ -1,5 +1,5 @@
 import type { PGlite } from '@electric-sql/pglite';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type LinhasBanco, paraLinhasBanco } from '../src/linhas.js';
 import { normalizarRespostaSenado, RespostaVotacoesSenado } from '../src/senado.js';
 import { CATEGORIAS_VOTO } from '../src/tipos.js';
@@ -31,6 +31,10 @@ describe('esquema do banco (supabase/migrations)', () => {
     db = await bancoEmMemoria();
     await gravar(db, paraLinhasBanco(coleta));
   }, 60_000);
+
+  afterAll(async () => {
+    await db?.close();
+  });
 
   it('aceita a coleta real do Senado', async () => {
     expect(await contar(db, 'parlamentar')).toBe(81);
