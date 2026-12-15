@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { fonteDeDados } from '@/fontes/escolher';
 import { plural } from '@/apresentacao/formatos';
 import { caminhoDoCongresso, lerFiltrosDoCongresso, temFiltro, TIPOS_PADRAO } from '@/apresentacao/votacoes';
+import { ContagemStatus } from '@/componentes/ContagemStatus';
 import { FiltrosDeVotacoes } from '@/componentes/FiltrosDeVotacoes';
 import { ListaDeVotacoes } from '@/componentes/ListaDeVotacoes';
 import { Paginacao } from '@/componentes/Paginacao';
@@ -59,7 +60,7 @@ export default async function PaginaDoCongresso({ searchParams }: Props) {
 
       <FiltrosDeVotacoes filtros={filtros} />
 
-      <p className="contagem" role="status">
+      <ContagemStatus>
         {pagina.total === 0
           ? 'Nenhuma votação com estes filtros.'
           : `${plural(pagina.total, 'votação', 'votações')}${temFiltro(filtros) ? ' com estes filtros' : ''}.`}{' '}
@@ -70,7 +71,7 @@ export default async function PaginaDoCongresso({ searchParams }: Props) {
             <Link href={caminhoDoCongresso({ ...filtros, mostrar: 'tudo', pagina: 1 })}>Mostrar tudo</Link>
           </>
         ) : null}
-      </p>
+      </ContagemStatus>
 
       {pagina.itens.length === 0 && pagina.total > 0 ? (
         <p className="vazio">

@@ -11,12 +11,15 @@ import {
   lerIdsParaComparar,
   MAXIMO_PARA_COMPARAR,
   partidoUf,
+  plural,
   tituloDaVotacao,
 } from '@/apresentacao/formatos';
 import { resumirRegistros, votacoesEmComum } from '@/apresentacao/registros';
 import { ROTULO_CASA, ROTULO_VOTO } from '@/apresentacao/rotulos';
 import { Busca } from '@/componentes/Busca';
 import { CartaoParlamentar } from '@/componentes/CartaoParlamentar';
+import { ContagemStatus } from '@/componentes/ContagemStatus';
+import { TabelaRolavel } from '@/componentes/TabelaRolavel';
 
 export const metadata: Metadata = {
   title: 'Comparar lado a lado',
@@ -85,8 +88,14 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
       )}
 
       {!lotado && consulta.length >= MINIMO_DA_BUSCA ? (
-        <section className="secao" aria-live="polite">
-          {achados.length === 0 ? <p className="contagem">Ninguém encontrado para “{consulta}”.</p> : null}
+        <section className="secao">
+          <ContagemStatus>
+            {achados.length === 0
+              ? `Ninguém encontrado para “${consulta}”.`
+              : achados.length > LIMITE_DA_BUSCA
+                ? `Os primeiros ${LIMITE_DA_BUSCA} de ${achados.length} resultados para “${consulta}”.`
+                : `${plural(achados.length, 'resultado', 'resultados')} para “${consulta}”.`}
+          </ContagemStatus>
           <ul className="cartoes">
             {achados.slice(0, LIMITE_DA_BUSCA).map((x) => (
               <CartaoParlamentar
@@ -109,7 +118,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
         <>
           <section className="secao" aria-labelledby="titulo-campos">
             <h2 id="titulo-campos">Os mesmos campos</h2>
-            <div className="rolagem" tabIndex={0} role="region" aria-labelledby="titulo-campos">
+            <TabelaRolavel tituloId="titulo-campos">
               <table className="tabela">
                 <thead>
                   <tr>
@@ -152,7 +161,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TabelaRolavel>
           </section>
 
           <section className="secao" aria-labelledby="titulo-comum">
@@ -170,7 +179,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                     ? `As ${LIMITE_DE_LINHAS} mais recentes de ${emComum.length} votações com registro de pelo menos duas destas pessoas.`
                     : 'Votações com registro de pelo menos duas destas pessoas, da mais recente para a mais antiga.'}
                 </p>
-                <div className="rolagem" tabIndex={0} role="region" aria-labelledby="titulo-comum">
+                <TabelaRolavel tituloId="titulo-comum">
                   <table className="tabela">
                     <thead>
                       <tr>
@@ -196,7 +205,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TabelaRolavel>
               </>
             )}
           </section>

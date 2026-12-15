@@ -1,5 +1,6 @@
 import type { Votacao, VotoComParlamentar } from '@/fontes/modelo';
 import { colunasDaVotacao, ROTULO_COLUNA, votosPorPartido } from '@/apresentacao/votacoes';
+import { TabelaRolavel } from '@/componentes/TabelaRolavel';
 
 interface Props {
   votacao: Pick<Votacao, 'secreta'>;
@@ -15,7 +16,7 @@ export function VotosPorPartido({ votacao, votos }: Props) {
   if (linhas.length === 0) return null;
   const colunas = colunasDaVotacao(votacao);
   return (
-    <div className="rolagem">
+    <TabelaRolavel rotulo="Registros de cada partido nesta votação">
       <table className="tabela tabela-compacta">
         <caption className="sr-only">Registros de cada partido nesta votação</caption>
         <thead>
@@ -43,6 +44,6 @@ export function VotosPorPartido({ votacao, votos }: Props) {
           ))}
         </tbody>
       </table>
-    </div>
+    </TabelaRolavel>
   );
 }
