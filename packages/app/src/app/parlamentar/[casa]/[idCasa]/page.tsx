@@ -7,7 +7,7 @@ import { LIMITE_PADRAO } from '@/fontes/coleta';
 import { ehCasa } from '@/fontes/modelo';
 import { ROTULO_CASA } from '@/apresentacao/rotulos';
 import { caminhoDaUf, caminhoDeComparar, descreverContagem, formatarData, partidoUf } from '@/apresentacao/formatos';
-import { resumirRegistros } from '@/apresentacao/registros';
+import { resumirRegistros, votosRecentesDosRegistros } from '@/apresentacao/registros';
 import { nomeDaUf } from '@/apresentacao/ufs';
 import { Monograma } from '@/componentes/CartaoParlamentar';
 import { GradeDeRegistros } from '@/componentes/GradeDeRegistros';
@@ -39,10 +39,8 @@ export default async function PaginaDoParlamentar({ params }: Props) {
   if (!parlamentar) notFound();
 
   const fonte = fonteDeDados();
-  const [{ itens, total }, registros] = await Promise.all([
-    fonte.votosDoParlamentar(parlamentar.id, { limite: LIMITE_PADRAO }),
-    fonte.registrosDoParlamentar(parlamentar.id),
-  ]);
+  const registros = await fonte.registrosDoParlamentar(parlamentar.id);
+  const { itens, total } = votosRecentesDosRegistros(registros, LIMITE_PADRAO);
   const contagem = descreverContagem(itens.length, total);
   const nomeUf = parlamentar.uf ? nomeDaUf(parlamentar.uf) : null;
 

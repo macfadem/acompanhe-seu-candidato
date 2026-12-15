@@ -16,8 +16,9 @@ const TIPOS_AVISO = [
   'formato_inesperado',
 ] as const satisfies readonly TipoAviso[];
 
-const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD');
-const casa = z.enum(['camara', 'senado']);
+export const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD');
+export const casa = z.enum(['camara', 'senado']);
+export const resultado = z.enum(['aprovada', 'rejeitada', 'indefinido']);
 
 export const ProposicaoArquivo = z.object({
   sigla: z.string(),
@@ -36,7 +37,7 @@ export const VotacaoArquivo = z.object({
   dataHora: z.string().nullable(),
   orgao: z.string(),
   descricao: z.string(),
-  resultado: z.enum(['aprovada', 'rejeitada', 'indefinido']),
+  resultado,
   secreta: z.boolean(),
   nominal: z.boolean(),
   proposicao: ProposicaoArquivo.nullable(),
@@ -84,6 +85,7 @@ export type _TodosOsAvisos = Confere<TipoAviso extends (typeof TIPOS_AVISO)[numb
 
 /** Conferências que o esquema não expressa: cada voto aponta para votação e parlamentar do arquivo. */
 export function conferirReferencias(coleta: Pick<Coleta, 'parlamentares' | 'votacoes' | 'votos'>): string[] {
+  if (coleta.votos.length === 0) return [];
   const votacoes = new Set(coleta.votacoes.map((v) => v.id));
   const parlamentares = new Set(coleta.parlamentares.map((p) => p.id));
   const problemas: string[] = [];

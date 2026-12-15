@@ -1,4 +1,5 @@
 import { type ConexaoSql, emLotes } from '../gravar.js';
+import { emTransacao } from '../transacao.js';
 import type { CandidatoTse } from './candidatos.js';
 
 export interface ResultadoCandidatos {
@@ -46,16 +47,11 @@ export async function gravarCandidatos(
     situacao_totalizacao: c.situacaoTotalizacao,
     gerado_em_tse: c.geradoEmTse,
   }));
-  await db.query('begin');
-  try {
+  return emTransacao(db, async () => {
     const retorno = (await emLotes(db, 'candidato_tse', linhas, ATUALIZA_CANDIDATO, opcoes.tamanhoLote ?? 1000)) as Array<{
       novo: boolean;
     }>;
-    await db.query('commit');
     const novos = retorno.filter((r) => r.novo).length;
     return { novos, atualizados: retorno.length - novos, mantidos: linhas.length - retorno.length };
-  } catch (erro) {
-    await db.query('rollback');
-    throw erro;
-  }
+  });
 }

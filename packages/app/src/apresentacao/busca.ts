@@ -12,6 +12,29 @@ export function normalizar(texto: string): string {
 }
 
 export const MINIMO_DA_BUSCA = 2;
+export const ERRO_MINIMO_DA_BUSCA = `Digite pelo menos ${MINIMO_DA_BUSCA} caracteres para buscar.`;
+
+export interface ConsultaDeBusca {
+  consulta: string;
+  valida: boolean;
+  erro?: string;
+}
+
+/**
+ * Lê o parâmetro `q` da URL, limpa espaços/tamanho e valida contra `MINIMO_DA_BUSCA`.
+ * Só devolve `erro` quando `q` foi enviado, mas tem menos caracteres válidos do que o mínimo.
+ */
+export function lerConsultaDeBusca(q: string | string[] | undefined): ConsultaDeBusca {
+  const bruto = Array.isArray(q) ? q[0] : q;
+  if (bruto === undefined) return { consulta: '', valida: false };
+
+  const consulta = bruto.slice(0, 80).trim();
+  if (normalizar(consulta).length < MINIMO_DA_BUSCA) {
+    return { consulta, valida: false, erro: ERRO_MINIMO_DA_BUSCA };
+  }
+
+  return { consulta, valida: true };
+}
 
 /**
  * Busca por nome (todas as palavras, em qualquer ordem, com ou sem acento), por sigla ou nome

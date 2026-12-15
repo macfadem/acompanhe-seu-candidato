@@ -1,5 +1,5 @@
 /**
- * Candidatos do TSE 2026 (consulta_cand_2026_BRASIL.csv, dentro de consulta_cand_2026.zip):
+ * Candidatos do TSE (`consulta_cand_<ano>_BRASIL.csv`, dentro de `consulta_cand_<ano>.zip`):
  * deputados federais e senadores, com a situação da totalização. O leitor é guiado pelo
  * cabeçalho — a ordem das colunas pode mudar; uma coluna obrigatória ausente é erro.
  *
@@ -10,10 +10,21 @@
  *
  * Fonte: TSE — Portal de Dados Abertos (CC-BY).
  */
+import { validarAnoEleicao } from '../ciclo.js';
 import { ErroFormato } from '../validar.js';
 import { linhasCsv } from './csv.js';
 
-export const FONTE_TSE = 'Fonte: TSE — Portal de Dados Abertos (https://dadosabertos.tse.jus.br/dataset/candidatos-2026), licença CC-BY';
+export function urlDatasetTse(ano: number): string {
+  validarAnoEleicao(ano);
+  return `https://dadosabertos.tse.jus.br/dataset/candidatos-${ano}`;
+}
+
+export function fonteTse(ano: number): string {
+  return `Fonte: TSE — Portal de Dados Abertos (${urlDatasetTse(ano)}), licença CC-BY`;
+}
+
+/** @deprecated Use `fonteTse(ano)` para refletir o ano da eleição. */
+export const FONTE_TSE = fonteTse(2026);
 
 /** Colunas lidas (cabeçalho real de 07/10/2026, conferido no GitHub Actions). */
 export const COLUNAS_OBRIGATORIAS = [
@@ -84,6 +95,7 @@ export interface AvisoTse {
 }
 
 export interface LeituraCandidatos {
+  ano: number;
   candidatos: CandidatoTse[];
   avisos: AvisoTse[];
   linhas: number;
@@ -102,6 +114,7 @@ function dataHoraGeracao(data: string, hora: string): string | null {
 
 /** Lê o CSV (já decodificado de Latin-1) e devolve só deputados federais e senadores do ano pedido. */
 export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
+  validarAnoEleicao(ano);
   const linhas = linhasCsv(texto.replace(/^﻿/, ''));
   const primeira = linhas.next();
   if (primeira.done) throw new ErroFormato('Arquivo de candidatos vazio.');
@@ -205,7 +218,7 @@ export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
     }
     porSq.set(sq, candidato);
   }
-  return { candidatos: [...porSq.values()], avisos: resumirAvisos(avisos), linhas: total, foraDoEscopo };
+  return { ano, candidatos: [...porSq.values()], avisos: resumirAvisos(avisos), linhas: total, foraDoEscopo };
 }
 
 /** Até 5 avisos detalhados por tipo; o resto vira uma linha de contagem. */
@@ -233,9 +246,10 @@ export function contarPorSituacao(candidatos: readonly CandidatoTse[], cargo: Ca
 }
 
 /** Markdown para a página da execução: por cargo e situação, e por UF. */
-export function resumoCandidatos(leitura: LeituraCandidatos): string {
+export function resumoCandidatos(leitura: LeituraCandidatos, ano: number = leitura.ano): string {
+  validarAnoEleicao(ano);
   const { candidatos } = leitura;
-  const linhas = ['## Candidatos do TSE 2026', ''];
+  const linhas = [`## Candidatos do TSE ${ano}`, ''];
   linhas.push(
     `${candidatos.length} candidaturas de deputado federal e senador (de ${leitura.linhas} linhas; ${leitura.foraDoEscopo} de outros cargos ignoradas).`,
     '',
@@ -259,11 +273,11 @@ export function resumoCandidatos(leitura: LeituraCandidatos): string {
   if (leitura.avisos.length > 0) {
     linhas.push('### Avisos', '', ...leitura.avisos.map((a) => `- \`${a.tipo}\`: ${a.detalhe}`), '');
   }
-  linhas.push(`_${FONTE_TSE}._`, '');
+  linhas.push(`_${fonteTse(ano)}._`, '');
   return linhas.join('\n');
 }
 
-/** Eleitos por cargo (para conferência: 513 deputados federais e 54 senadores em 2026). */
+/** Eleitos por cargo (para conferência com as vagas esperadas do ciclo: 513 deputados; 54 ou 27 senadores). */
 export function contarEleitos(candidatos: readonly CandidatoTse[]): Record<CargoTse, number> {
   const eleitos = { deputado_federal: 0, senador: 0 };
   for (const c of candidatos) if (c.cdSituacaoTotalizacao !== null && ELEITO.has(c.cdSituacaoTotalizacao)) eleitos[c.cargo] += 1;

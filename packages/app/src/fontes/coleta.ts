@@ -87,22 +87,6 @@ export function casaComBusca(texto: string, busca: string): boolean {
   return termos.every((termo) => comEspaco.includes(termo));
 }
 
-interface Classificada {
-  tipo: TipoDeVotacao;
-  temas: IdTema[];
-  textoDeBusca: string;
-}
-
-function classificar(v: Votacao): Classificada {
-  const p = v.proposicao;
-  const identificacao = p ? `${p.sigla} ${p.numero} ${p.ano ?? ''}` : '';
-  return {
-    tipo: tipoDaVotacao(v),
-    temas: temasDaVotacao(v),
-    textoDeBusca: ` ${paraBusca(`${identificacao} ${p?.ementa ?? ''} ${v.descricao}`)}`,
-  };
-}
-
 /** Mesma proposição na mesma casa: sigla, número e ano. */
 function chaveDaProposicao(v: Votacao): string | null {
   const p = v.proposicao;
@@ -143,19 +127,43 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
     if (!Number.isInteger(deslocamento) || deslocamento < 0) throw new RangeError(`deslocamento inválido: ${deslocamento}`);
   };
 
-  interface VotacaoIndexada {
-    votacao: Votacao;
-    classificada: Classificada;
-  }
   const votacoesPorCasa: Record<Casa, Votacao[]> = { camara: [], senado: [] };
-  const indexadasTodas: VotacaoIndexada[] = [];
-  const indexadasPorCasa: Record<Casa, VotacaoIndexada[]> = { camara: [], senado: [] };
   for (const votacao of maisRecentes) {
-    const entrada: VotacaoIndexada = { votacao, classificada: classificar(votacao) };
-    indexadasTodas.push(entrada);
     votacoesPorCasa[votacao.casa].push(votacao);
-    indexadasPorCasa[votacao.casa].push(entrada);
   }
+
+  const tiposPorId = new Map<string, TipoDeVotacao>();
+  const temasPorId = new Map<string, IdTema[]>();
+  const textoDeBuscaPorId = new Map<string, string>();
+
+  const tipoDe = (v: Votacao): TipoDeVotacao => {
+    let tipo = tiposPorId.get(v.id);
+    if (tipo === undefined) {
+      tipo = tipoDaVotacao(v);
+      tiposPorId.set(v.id, tipo);
+    }
+    return tipo;
+  };
+
+  const temasDe = (v: Votacao): IdTema[] => {
+    let temas = temasPorId.get(v.id);
+    if (temas === undefined) {
+      temas = temasDaVotacao(v);
+      temasPorId.set(v.id, temas);
+    }
+    return temas;
+  };
+
+  const textoDeBuscaDe = (v: Votacao): string => {
+    let texto = textoDeBuscaPorId.get(v.id);
+    if (texto === undefined) {
+      const p = v.proposicao;
+      const identificacao = p ? `${p.sigla} ${p.numero} ${p.ano ?? ''}` : '';
+      texto = ` ${paraBusca(`${identificacao} ${p?.ementa ?? ''} ${v.descricao}`)}`;
+      textoDeBuscaPorId.set(v.id, texto);
+    }
+    return texto;
+  };
 
   const porProposicao = new Map<string, Votacao[]>();
   for (const v of [...maisRecentes].reverse()) {
@@ -205,18 +213,22 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
       if (tipos !== undefined && tipos.length === 0) {
         return { itens: [], total: 0 };
       }
-      const candidatas = casa ? (indexadasPorCasa[casa] ?? []) : indexadasTodas;
+      const candidatas = casa ? (votacoesPorCasa[casa] ?? []) : maisRecentes;
       const fim = deslocamento + limite;
       const itens: Votacao[] = [];
       let total = 0;
       for (let i = 0; i < candidatas.length; i++) {
-        const { votacao, classificada } = candidatas[i]!;
-        if (tipos && !tipos.includes(classificada.tipo)) continue;
-        if (tema === OUTROS_ASSUNTOS ? classificada.temas.length > 0 : tema && !classificada.temas.includes(tema)) continue;
+        const votacao = candidatas[i]!;
+        if (tipos && !tipos.includes(tipoDe(votacao))) continue;
+        if (tema) {
+          const temas = temasDe(votacao);
+          if (tema === OUTROS_ASSUNTOS ? temas.length > 0 : !temas.includes(tema)) continue;
+        }
         if (termos) {
+          const textoDeBusca = textoDeBuscaDe(votacao);
           let casou = true;
           for (let j = 0; j < termos.length; j++) {
-            if (!classificada.textoDeBusca.includes(termos[j]!)) {
+            if (!textoDeBusca.includes(termos[j]!)) {
               casou = false;
               break;
             }

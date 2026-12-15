@@ -10,7 +10,9 @@ import {
   VotacaoArquivo,
 } from '@acompanhe/pipeline/arquivo-coleta';
 
-const link = z.url({ protocol: /^https?$/, error: 'link precisa ser http(s)' });
+export const link = z
+  .string('link precisa ser http(s)')
+  .refine((v) => /^https?:\/\//i.test(v) && URL.canParse(v), 'link precisa ser http(s)');
 
 const VotacaoLida = VotacaoArquivo.extend({
   proposicao: ProposicaoArquivo.extend({ url: link.nullable() }).nullable(),
