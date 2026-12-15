@@ -17,6 +17,7 @@ import { resumirRegistros, votacoesEmComum } from '@/apresentacao/registros';
 import { ROTULO_CASA, ROTULO_VOTO } from '@/apresentacao/rotulos';
 import { Busca } from '@/componentes/Busca';
 import { CartaoParlamentar } from '@/componentes/CartaoParlamentar';
+import { TabelaRolavel } from '@/componentes/TabelaRolavel';
 
 export const metadata: Metadata = {
   title: 'Comparar lado a lado',
@@ -109,7 +110,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
         <>
           <section className="secao" aria-labelledby="titulo-campos">
             <h2 id="titulo-campos">Os mesmos campos</h2>
-            <div className="rolagem" tabIndex={0} role="region" aria-labelledby="titulo-campos">
+            <TabelaRolavel rotulo="Os mesmos campos">
               <table className="tabela">
                 <thead>
                   <tr>
@@ -152,7 +153,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TabelaRolavel>
           </section>
 
           <section className="secao" aria-labelledby="titulo-comum">
@@ -170,7 +171,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                     ? `As ${LIMITE_DE_LINHAS} mais recentes de ${emComum.length} votações com registro de pelo menos duas destas pessoas.`
                     : 'Votações com registro de pelo menos duas destas pessoas, da mais recente para a mais antiga.'}
                 </p>
-                <div className="rolagem" tabIndex={0} role="region" aria-labelledby="titulo-comum">
+                <TabelaRolavel rotulo="Nas mesmas votações">
                   <table className="tabela">
                     <thead>
                       <tr>
@@ -196,7 +197,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TabelaRolavel>
               </>
             )}
           </section>
