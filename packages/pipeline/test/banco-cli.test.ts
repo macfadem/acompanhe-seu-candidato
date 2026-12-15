@@ -9,26 +9,34 @@ import { arquivoDeColeta, bancoSoComPapeis, coletaSenado, conexaoPglite, contar,
 describe('migrações', () => {
   it('aplica em ordem, registra no histórico do Supabase e não repete', async () => {
     const db = await bancoSoComPapeis();
-    const conexao = conexaoPglite(db);
-    const migracoes = await lerMigracoes(PASTA_MIGRACOES);
-    expect(migracoes.length).toBeGreaterThan(0);
+    try {
+      const conexao = conexaoPglite(db);
+      const migracoes = await lerMigracoes(PASTA_MIGRACOES);
+      expect(migracoes.length).toBeGreaterThan(0);
 
-    const primeira = await aplicarMigracoes(conexao, migracoes);
-    expect(primeira).toEqual(migracoes.map((m) => `${m.versao}_${m.nome}`));
-    expect(await contar(db, 'votacao')).toBe(0);
-    expect(await aplicarMigracoes(conexao, migracoes)).toEqual([]);
-    const { rows } = await db.query<{ n: number }>('select count(*)::int as n from supabase_migrations.schema_migrations');
-    expect(rows[0]?.n).toBe(migracoes.length);
+      const primeira = await aplicarMigracoes(conexao, migracoes);
+      expect(primeira).toEqual(migracoes.map((m) => `${m.versao}_${m.nome}`));
+      expect(await contar(db, 'votacao')).toBe(0);
+      expect(await aplicarMigracoes(conexao, migracoes)).toEqual([]);
+      const { rows } = await db.query<{ n: number }>('select count(*)::int as n from supabase_migrations.schema_migrations');
+      expect(rows[0]?.n).toBe(migracoes.length);
+    } finally {
+      await db.close();
+    }
   });
 
   it('migração com erro é desfeita e não entra no histórico', async () => {
     const db = await bancoSoComPapeis();
-    const conexao = conexaoPglite(db);
-    const ruim = [{ versao: '20990101000000', nome: 'quebrada', sql: 'create table public.t (id int); select * from tabela_que_nao_existe;' }];
-    await expect(aplicarMigracoes(conexao, ruim)).rejects.toThrow(/20990101000000_quebrada/);
-    const { rows } = await db.query<{ t: string | null }>("select to_regclass('public.t')::text as t");
-    expect(rows[0]?.t).toBeNull();
-    expect(await aplicarMigracoes(conexao, [])).toEqual([]);
+    try {
+      const conexao = conexaoPglite(db);
+      const ruim = [{ versao: '20990101000000', nome: 'quebrada', sql: 'create table public.t (id int); select * from tabela_que_nao_existe;' }];
+      await expect(aplicarMigracoes(conexao, ruim)).rejects.toThrow(/20990101000000_quebrada/);
+      const { rows } = await db.query<{ t: string | null }>("select to_regclass('public.t')::text as t");
+      expect(rows[0]?.t).toBeNull();
+      expect(await aplicarMigracoes(conexao, [])).toEqual([]);
+    } finally {
+      await db.close();
+    }
   });
 });
 

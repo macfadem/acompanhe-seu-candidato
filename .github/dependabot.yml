@@ -4,9 +4,28 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
+      react:
+        patterns:
+          - 'react'
+          - 'react-dom'
+          - '@types/react'
+          - '@types/react-dom'
+      postgres:
+        patterns:
+          - 'pg'
+          - '@types/pg'
       desenvolvimento:
         dependency-type: development
+        exclude-patterns:
+          - 'react'
+          - 'react-dom'
+          - '@types/react'
+          - '@types/react-dom'
+          - 'pg'
+          - '@types/pg'
     ignore:
       # Os tipos do Node acompanham a menor versão suportada (22): não subir de versão maior.
       - dependency-name: '@types/node'
@@ -15,3 +34,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns:
+          - '*'

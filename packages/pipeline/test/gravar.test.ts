@@ -1,5 +1,5 @@
 import type { PGlite } from '@electric-sql/pglite';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { normalizarVotacaoCamara } from '../src/camara.js';
 import { gravarColeta } from '../src/gravar.js';
 import { normalizarRespostaSenado, RespostaVotacoesSenado } from '../src/senado.js';
@@ -16,6 +16,9 @@ describe('gravarColeta (Postgres em memória com as migrações)', () => {
   beforeAll(async () => {
     db = await bancoEmMemoria();
   }, 60_000);
+  afterAll(async () => {
+    await db?.close();
+  });
   beforeEach(async () => {
     await db.exec('truncate public.voto, public.votacao, public.parlamentar');
   });
