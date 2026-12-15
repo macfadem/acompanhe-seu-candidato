@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type LinhasBanco, paraLinhasBanco } from '../src/linhas.js';
@@ -5,7 +7,7 @@ import { normalizarRespostaSenado, RespostaVotacoesSenado } from '../src/senado.
 import { CATEGORIAS_VOTO } from '../src/tipos.js';
 import { validar } from '../src/validar.js';
 import { fixture } from './apoio.js';
-import { bancoEmMemoria, bancoSoComPapeis, contar } from './banco-apoio.js';
+import { bancoEmMemoria, bancoSoComPapeis, contar, PASTA_MIGRACOES } from './banco-apoio.js';
 
 async function inserir(db: PGlite, tabela: string, linhas: ReadonlyArray<Record<string, unknown>>): Promise<void> {
   for (const linha of linhas) {
@@ -162,6 +164,136 @@ describe('esquema do banco (supabase/migrations)', () => {
       expect(nos.some((n) => n['Node Type'] === 'Sort')).toBe(false);
     } finally {
       await db.exec('reset enable_seqscan; reset enable_bitmapscan;');
+    }
+  });
+});
+
+/** Migrações já aplicadas antes desta regra — não devem ser alteradas para evitar divergência em produção. */
+const MIGRACOES_HISTORICAS_ISENTAS = new Set([
+  '20261007000000_votacoes.sql',
+  '20261007130000_voto_valor_original_opcional.sql',
+  '20261007150000_voto_categoria_nao_compareceu.sql',
+  '20261007170000_candidato_tse.sql',
+  '20261007190000_vinculo_parlamentar.sql',
+  '20261203130000_leitura_publica_data_api.sql',
+]);
+
+/** Remove comentários SQL e literais de string (preservando quebras de linha) para inspecionar DDL. */
+function removerComentariosELiteraisSql(sql: string): string {
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    const next = sql[i + 1];
+    // Comentário de linha: -- ...
+    if (ch === '-' && next === '-') {
+      i += 2;
+      while (i < sql.length && sql[i] !== '\n') i++;
+      continue;
+    }
+    // Comentário de bloco (com suporte a aninhamento do Postgres): /* ... */
+    if (ch === '/' && next === '*') {
+      let nivel = 1;
+      i += 2;
+      while (i < sql.length && nivel > 0) {
+        if (sql[i] === '/' && sql[i + 1] === '*') {
+          nivel++;
+          i += 2;
+        } else if (sql[i] === '*' && sql[i + 1] === '/') {
+          nivel--;
+          i += 2;
+        } else {
+          if (sql[i] === '\n') out += '\n';
+          i++;
+        }
+      }
+      out += ' ';
+      continue;
+    }
+    // Literal de string simples: '...'
+    if (ch === "'") {
+      i++;
+      while (i < sql.length) {
+        if (sql[i] === "'" && sql[i + 1] === "'") {
+          i += 2;
+        } else if (sql[i] === "'") {
+          i++;
+          break;
+        } else {
+          if (sql[i] === '\n') out += '\n';
+          i++;
+        }
+      }
+      out += "''";
+      continue;
+    }
+    // Dollar-quoted string: $$...$$ ou $tag$...$tag$
+    if (ch === '$') {
+      const m = /^\$[a-zA-Z0-9_]*\$/.exec(sql.slice(i));
+      if (m) {
+        const tag = m[0];
+        i += tag.length;
+        const fim = sql.indexOf(tag, i);
+        if (fim === -1) break;
+        const trecho = sql.slice(i, fim);
+        out += trecho.replace(/[^\n]/g, '') + ' ';
+        i = fim + tag.length;
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/** Retorna as linhas onde há `CHECK (...)` sem `CONSTRAINT <nome>` explícito (ignora `WITH CHECK (...)` de RLS). */
+function encontrarChecksSemNome(sql: string): number[] {
+  const limpo = removerComentariosELiteraisSql(sql);
+  const linhasSemNome: number[] = [];
+  const padraoCheck = /\bcheck\s*\(/gi;
+  for (const m of limpo.matchAll(padraoCheck)) {
+    const inicio = m.index!;
+    const antes = limpo.slice(0, inicio);
+    if (/\bwith\s+$/i.test(antes)) continue;
+    if (/\bconstraint\s+(?:"(?:""|[^"])+"|[a-zA-Z_][a-zA-Z0-9_$]*)\s+$/i.test(antes)) continue;
+    const linha = antes.split('\n').length;
+    linhasSemNome.push(linha);
+  }
+  return linhasSemNome;
+}
+
+describe('regras para novas migrações (CHECK nomeado)', () => {
+  it('rejeita CHECK sem nome explícito e aceita CONSTRAINT <nome> CHECK (...)', () => {
+    expect(encontrarChecksSemNome('create table public.x (a int check (a > 0));')).toEqual([1]);
+    expect(encontrarChecksSemNome('create table public.x (\n  a int,\n  check (a > 0)\n);')).toEqual([3]);
+    expect(encontrarChecksSemNome('alter table public.x add check (a > 0);')).toEqual([1]);
+
+    expect(encontrarChecksSemNome('create table public.x (a int constraint x_a_check check (a > 0));')).toEqual([]);
+    expect(encontrarChecksSemNome('create table public.x (a int, constraint "x_a_check" check (a > 0));')).toEqual([]);
+    expect(encontrarChecksSemNome('alter table public.x add constraint x_a_check check (a > 0);')).toEqual([]);
+    expect(encontrarChecksSemNome('create policy p on public.x for insert with check (true);')).toEqual([]);
+    expect(
+      encontrarChecksSemNome(`
+        -- check (a > 0) em comentário não conta
+        /* check (b > 0) em bloco não conta */
+        comment on table public.x is 'texto com check (c > 0)';
+      `),
+    ).toEqual([]);
+  });
+
+  it('toda nova migração em supabase/migrations/ nomeia explicitamente seus CHECKs', () => {
+    const arquivos = readdirSync(PASTA_MIGRACOES)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
+    for (const arquivo of arquivos) {
+      if (MIGRACOES_HISTORICAS_ISENTAS.has(arquivo)) continue;
+      const sql = readFileSync(path.join(PASTA_MIGRACOES, arquivo), 'utf8');
+      const violacoes = encontrarChecksSemNome(sql);
+      expect(
+        violacoes,
+        `Migração ${arquivo} tem CHECK sem nome explícito (use CONSTRAINT <nome> CHECK (...)) nas linhas: ${violacoes.join(', ')}`,
+      ).toEqual([]);
     }
   });
 });
