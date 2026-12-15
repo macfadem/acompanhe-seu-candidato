@@ -11,8 +11,8 @@
 import { lerTextoLimitado, MAX_BYTES_PADRAO } from '@acompanhe/pipeline/http';
 import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
 import { z } from 'zod';
-import { compararMaisRecentePrimeiro, criarFonteDaColeta, lerColeta } from './coleta';
-import type { ColetaLida } from './formato';
+import { compararMaisRecentePrimeiro, criarFonteDaColeta } from './coleta';
+import { casa, data, link, resultado, type ColetaLida } from './formato';
 import type {
   DetalheDaVotacao,
   FonteDeDados,
@@ -76,48 +76,60 @@ export function configuracaoDoSupabase(ambiente: Ambiente): ConfiguracaoDoSupaba
 // Linhas das tabelas (supabase/migrations) ---------------------------------------------------
 
 const linhaParlamentar = z.object({
-  id: z.string(),
-  casa: z.enum(['camara', 'senado']),
-  id_casa: z.string(),
-  nome: z.string(),
+  id: z.string().min(1),
+  casa,
+  id_casa: z.string().min(1),
+  nome: z.string().min(1),
   partido: z.string().nullable(),
   uf: z.string().nullable(),
-  referencia_data: z.string(),
+  referencia_data: data,
 });
 
 const linhaVotacao = z.object({
-  id: z.string(),
-  casa: z.enum(['camara', 'senado']),
-  id_casa: z.string(),
-  data: z.string(),
+  id: z.string().min(1),
+  casa,
+  id_casa: z.string().min(1),
+  data,
   data_hora: z.string().nullable(),
   orgao: z.string(),
   descricao: z.string(),
-  resultado: z.string(),
+  resultado,
   secreta: z.boolean(),
   nominal: z.boolean(),
   proposicao_sigla: z.string().nullable(),
   proposicao_numero: z.string().nullable(),
-  proposicao_ano: z.number().nullable(),
+  proposicao_ano: z.number().int().nullable(),
   proposicao_ementa: z.string().nullable(),
   proposicao_id_casa: z.string().nullable(),
-  proposicao_url: z.string().nullable(),
-  placar_sim: z.number().nullable(),
-  placar_nao: z.number().nullable(),
-  placar_abstencao: z.number().nullable(),
-  url_fonte: z.string(),
+  proposicao_url: link.nullable(),
+  placar_sim: z.number().int().min(0).nullable(),
+  placar_nao: z.number().int().min(0).nullable(),
+  placar_abstencao: z.number().int().min(0).nullable(),
+  url_fonte: link,
   url_api: z.string(),
 });
 
 const linhaVoto = z.object({
-  votacao_id: z.string(),
-  parlamentar_id: z.string(),
+  votacao_id: z.string().min(1),
+  parlamentar_id: z.string().min(1),
   categoria: z.enum(CATEGORIAS_VOTO),
   valor_original: z.string().nullable(),
   motivo: z.string().nullable(),
   partido: z.string().nullable(),
   uf: z.string().nullable(),
 });
+
+const linhasParlamentar = z.array(linhaParlamentar);
+const linhasVotacao = z.array(linhaVotacao);
+const linhasVoto = z.array(linhaVoto);
+
+const COLUNAS = {
+  parlamentar: Object.keys(linhaParlamentar.shape).join(','),
+  votacao: Object.keys(linhaVotacao.shape).join(','),
+  voto: Object.keys(linhaVoto.shape).join(','),
+} as const;
+
+type Tabela = keyof typeof COLUNAS;
 
 type Parlamentar = ColetaLida['parlamentares'][number];
 type Votacao = ColetaLida['votacoes'][number];
@@ -127,7 +139,7 @@ function parlamentarDaLinha(l: z.infer<typeof linhaParlamentar>): Parlamentar {
   return { id: l.id, casa: l.casa, idCasa: l.id_casa, nome: l.nome, partido: l.partido, uf: l.uf, referenciaData: l.referencia_data };
 }
 
-function votacaoDaLinha(l: z.infer<typeof linhaVotacao>): unknown {
+function votacaoDaLinha(l: z.infer<typeof linhaVotacao>): Votacao {
   return {
     id: l.id,
     casa: l.casa,
@@ -197,10 +209,10 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   const cabecalhos: Record<string, string> = { apikey: config.chave, Accept: 'application/json' };
   if (papelDoJwt(config.chave) !== null) cabecalhos.Authorization = `Bearer ${config.chave}`;
 
-  async function lerTabela(tabela: string, filtro: string, ordem: string): Promise<unknown[]> {
+  async function lerTabela(tabela: Tabela, filtro: string, ordem: string): Promise<unknown[]> {
     const linhas: unknown[] = [];
     for (let pagina = 0; pagina < LIMITE_DE_PAGINAS; pagina++) {
-      const caminho = `${config.url}/rest/v1/${tabela}?select=*${filtro}&order=${ordem}&limit=${tamanho}&offset=${pagina * tamanho}`;
+      const caminho = `${config.url}/rest/v1/${tabela}?select=${COLUNAS[tabela]}${filtro}&order=${ordem}&limit=${tamanho}&offset=${pagina * tamanho}`;
       const resposta = await buscar(caminho, { headers: cabecalhos, signal: AbortSignal.timeout(20_000) });
       if (!resposta.ok) {
         await resposta.body?.cancel().catch(() => {});
@@ -221,12 +233,15 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
     throw new Error(`Supabase: a tabela ${tabela} passou de ${LIMITE_DE_PAGINAS} páginas`);
   }
 
-  const lerLinhas = <T extends z.ZodType>(esquema: T, tabela: string, linhas: unknown[]): Array<z.infer<T>> =>
-    linhas.map((linha, i) => {
-      const r = esquema.safeParse(linha);
-      if (!r.success) throw new Error(`Supabase: ${tabela}[${i}] fora do formato — ${r.error.issues[0]?.path.join('.')}: ${r.error.issues[0]?.message}`);
-      return r.data;
-    });
+  const lerLinhas = <T extends z.ZodType>(esquema: z.ZodArray<T>, tabela: Tabela, linhas: unknown[]): Array<z.infer<T>> => {
+    const r = esquema.safeParse(linhas);
+    if (!r.success) {
+      const problema = r.error.issues[0];
+      const [indice, ...campo] = problema?.path ?? [];
+      throw new Error(`Supabase: ${tabela}[${String(indice ?? 0)}] fora do formato — ${campo.join('.')}: ${problema?.message}`);
+    }
+    return r.data;
+  };
 
   interface Carregado {
     fonte: FonteDeDados;
@@ -238,14 +253,11 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
 
   async function carregar(): Promise<Carregado> {
     const [brutosP, brutosV] = await Promise.all([lerTabela('parlamentar', '', 'id'), lerTabela('votacao', '', 'id')]);
-    const coleta = lerColeta(
-      {
-        parlamentares: lerLinhas(linhaParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha),
-        votacoes: lerLinhas(linhaVotacao, 'votacao', brutosV).map(votacaoDaLinha),
-        votos: [],
-      },
-      'os dados do Supabase',
-    );
+    const coleta: ColetaLida = {
+      parlamentares: lerLinhas(linhasParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha),
+      votacoes: lerLinhas(linhasVotacao, 'votacao', brutosV).map(votacaoDaLinha),
+      votos: [],
+    };
     return {
       fonte: criarFonteDaColeta(coleta, origem),
       votacoes: new Map(coleta.votacoes.map((v) => [v.id, v])),
@@ -272,7 +284,7 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   async function votosDo(coluna: 'parlamentar_id' | 'votacao_id', id: string): Promise<Voto[]> {
     const ordem = coluna === 'parlamentar_id' ? 'votacao_id' : 'parlamentar_id';
     const brutos = await lerTabela('voto', `&${coluna}=eq.${encodeURIComponent(id)}`, ordem);
-    return lerLinhas(linhaVoto, 'voto', brutos).map(votoDaLinha);
+    return lerLinhas(linhasVoto, 'voto', brutos).map(votoDaLinha);
   }
 
   return {

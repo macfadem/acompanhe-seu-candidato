@@ -11,9 +11,12 @@ import { z } from 'zod';
 import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
 import type { ArquivoColetaCompleto } from '@acompanhe/pipeline/arquivo-coleta';
 
-const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD');
-const casa = z.enum(['camara', 'senado']);
-const link = z.url({ protocol: /^https?$/, error: 'link precisa ser http(s)' });
+export const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD');
+export const casa = z.enum(['camara', 'senado']);
+export const link = z
+  .string('link precisa ser http(s)')
+  .refine((v) => /^https?:\/\//i.test(v) && URL.canParse(v), 'link precisa ser http(s)');
+export const resultado = z.enum(['aprovada', 'rejeitada', 'indefinido']);
 
 export const ColetaLida = z.object({
   geradoEm: z.string().optional(),
@@ -38,7 +41,7 @@ export const ColetaLida = z.object({
       dataHora: z.string().nullable(),
       orgao: z.string(),
       descricao: z.string(),
-      resultado: z.enum(['aprovada', 'rejeitada', 'indefinido']),
+      resultado,
       secreta: z.boolean(),
       nominal: z.boolean(),
       proposicao: z
@@ -74,6 +77,7 @@ export type ColetaLida = z.infer<typeof ColetaLida>;
 
 /** Cada voto aponta para uma votação e um parlamentar do mesmo arquivo. Para no 10º problema. */
 export function conferirReferencias(coleta: ColetaLida): string[] {
+  if (coleta.votos.length === 0) return [];
   const votacoes = new Set(coleta.votacoes.map((v) => v.id));
   const parlamentares = new Set(coleta.parlamentares.map((p) => p.id));
   const problemas: string[] = [];

@@ -1,4 +1,5 @@
 import { type ConexaoSql, emLotes } from '../gravar.js';
+import { emTransacao } from '../transacao.js';
 import type { Vinculo } from './casar.js';
 
 /**
@@ -11,8 +12,7 @@ export async function gravarVinculos(
   ano: number,
   vinculos: readonly Vinculo[],
 ): Promise<{ antes: number; depois: number }> {
-  await db.query('begin');
-  try {
+  return emTransacao(db, async () => {
     const { rows } = await db.query(
       `delete from public.vinculo_parlamentar
         where sq_candidato in (select sq_candidato from public.candidato_tse where ano = $1)
@@ -26,10 +26,6 @@ export async function gravarVinculos(
       metodo: v.metodo,
     }));
     await emLotes(db, 'vinculo_parlamentar', linhas, '', 1000);
-    await db.query('commit');
     return { antes: rows.length, depois: linhas.length };
-  } catch (erro) {
-    await db.query('rollback');
-    throw erro;
-  }
+  });
 }

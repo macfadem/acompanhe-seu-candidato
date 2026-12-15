@@ -1,18 +1,20 @@
 import { ErroRespostaGrande } from '@acompanhe/pipeline/http';
 import { paraLinhasBanco } from '@acompanhe/pipeline/linhas';
 import { describe, expect, it } from 'vitest';
-import { criarFonteDaColeta, lerColeta } from '../src/fontes/coleta';
+import { votosRecentesDosRegistros } from '../src/apresentacao/registros';
+import { criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
 import { fonteDeDados } from '../src/fontes/escolher';
 import { coletaDeExemplo } from '../src/fontes/exemplo';
 import { configuracaoDoSupabase, criarFonteDoSupabase } from '../src/fontes/supabase';
+import { coleta, parlamentar, votacao, voto } from './apoio';
 
 const URL_DO_PROJETO = 'https://abc123.supabase.co';
 const CHAVE = 'sb_publishable_chave_de_teste';
 const config = { url: URL_DO_PROJETO, chave: CHAVE };
 
-/** Um PostgREST de mentira sobre as linhas dos dados de exemplo: limit, offset, order e `coluna=eq.valor`. */
-function postgrestDeMentira() {
-  const linhas = paraLinhasBanco(coletaDeExemplo() as never) as unknown as Record<string, Array<Record<string, unknown>>>;
+/** Um PostgREST de mentira sobre as linhas de uma coleta: limit, offset, order e `coluna=eq.valor`. */
+function postgrestDeMentira(dados: ReturnType<typeof coleta> = coletaDeExemplo()) {
+  const linhas = paraLinhasBanco(dados as never) as unknown as Record<string, Array<Record<string, unknown>>>;
   const pedidos: Array<{ tabela: string; url: URL; cabecalhos: Record<string, string> }> = [];
   const estado = { falhar: null as number | null };
   const fetchDeMentira = (async (entrada: string | URL | Request, init?: RequestInit) => {
@@ -56,7 +58,17 @@ describe('fonte do Supabase: o mesmo resultado da fonte do arquivo', () => {
   });
 
   it('lista de votações com filtros e paginação', async () => {
-    for (const filtro of [{}, { casa: 'camara' }, { casa: 'senado' }, { tipos: ['decisao'] }, { tema: 'outros' }, { busca: 'PL 9001' }, { limite: 3, deslocamento: 2 }] as const) {
+    for (const filtro of [
+      {},
+      { casa: 'camara' },
+      { casa: 'senado' },
+      { tipos: ['decisao'] },
+      { tipos: ['decisao', 'autoridade'] },
+      { tema: 'outros' },
+      { busca: 'PL 9001' },
+      { casa: 'camara', tipos: ['decisao'], busca: 'PL 9001' },
+      { limite: 3, deslocamento: 2 },
+    ] as const) {
       expect(await supabase.listarVotacoes(filtro)).toEqual(await arquivo.listarVotacoes(filtro));
     }
   });
@@ -68,15 +80,28 @@ describe('fonte do Supabase: o mesmo resultado da fonte do arquivo', () => {
     expect(await supabase.buscarVotacao('camara', 'nao-existe')).toBeNull();
   });
 
-  it('lê só com a chave publicável, sem Authorization, e em páginas', async () => {
+  it('lê só com a chave publicável, sem Authorization, com colunas explícitas e em páginas', async () => {
     expect(rede.pedidos.length).toBeGreaterThan(5);
+    const colunasEsperadas: Record<string, string> = {
+      parlamentar: 'id,casa,id_casa,nome,partido,uf,referencia_data',
+      votacao:
+        'id,casa,id_casa,data,data_hora,orgao,descricao,resultado,secreta,nominal,proposicao_sigla,proposicao_numero,proposicao_ano,proposicao_ementa,proposicao_id_casa,proposicao_url,placar_sim,placar_nao,placar_abstencao,url_fonte,url_api',
+      voto: 'votacao_id,parlamentar_id,categoria,valor_original,motivo,partido,uf',
+    };
     for (const p of rede.pedidos) {
       expect(p.cabecalhos.apikey).toBe(CHAVE);
       expect(p.cabecalhos).not.toHaveProperty('Authorization');
       expect(p.url.origin).toBe(URL_DO_PROJETO);
       expect(Number(p.url.searchParams.get('limit'))).toBe(25);
+      const select = p.url.searchParams.get('select');
+      expect(select).toBe(colunasEsperadas[p.tabela]);
+      expect(select).not.toBe('*');
+      expect(select).not.toContain('atualizado_em');
+      expect(select).not.toContain('coletado_em');
     }
     expect(rede.pedidos.filter((p) => p.tabela === 'parlamentar').length).toBeGreaterThan(1); // 81 linhas, 25 por vez
+    expect(rede.pedidos.some((p) => p.tabela === 'votacao')).toBe(true);
+    expect(rede.pedidos.some((p) => p.tabela === 'voto')).toBe(true);
   });
 });
 
@@ -231,6 +256,78 @@ describe('fonte do Supabase: memória e falhas', () => {
     agora = 5000;
     expect(await fonte.listarParlamentares()).toEqual(antes);
   });
+
+  it('valida na passagem única URLs http(s), datas, IDs/nomes, resultado e placar', async () => {
+    const parlamentarValido = {
+      id: 'camara:1',
+      casa: 'camara',
+      id_casa: '1',
+      nome: 'Ana',
+      partido: 'PEX',
+      uf: 'MG',
+      referencia_data: '2026-10-28',
+    };
+    const votacaoValida = {
+      id: 'camara:10-1',
+      casa: 'camara',
+      id_casa: '10-1',
+      data: '2026-10-28',
+      data_hora: '2026-10-28T15:00:00',
+      orgao: 'PLEN',
+      descricao: 'Aprovado o PL 1.',
+      resultado: 'aprovada',
+      secreta: false,
+      nominal: true,
+      proposicao_sigla: 'PL',
+      proposicao_numero: '1',
+      proposicao_ano: 2026,
+      proposicao_ementa: 'Teste.',
+      proposicao_id_casa: '1',
+      proposicao_url: 'https://dadosabertos.camara.leg.br/proposicoes/1',
+      placar_sim: 10,
+      placar_nao: 5,
+      placar_abstencao: 0,
+      url_fonte: 'https://dadosabertos.camara.leg.br/votacoes/10-1',
+      url_api: 'https://dadosabertos.camara.leg.br/api/v2/votacoes/10-1',
+    };
+
+    const comTabelas = (parlamentares: unknown[], votacoes: unknown[]) => {
+      const fetchMock = (async (entrada: string | URL | Request) => {
+        const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+        const corpo = tabela === 'parlamentar' ? parlamentares : votacoes;
+        return new Response(JSON.stringify(corpo), { status: 200 });
+      }) as typeof fetch;
+      return criarFonteDoSupabase(config, { fetch: fetchMock });
+    };
+
+    await expect(comTabelas([parlamentarValido], [{ ...votacaoValida, url_fonte: 'javascript:alert(1)' }]).listarVotacoes()).rejects.toThrow(
+      /votacao\[0\] fora do formato — url_fonte: link precisa ser http\(s\)/,
+    );
+    await expect(comTabelas([parlamentarValido], [{ ...votacaoValida, proposicao_url: 'javascript:alert(1)' }]).listarVotacoes()).rejects.toThrow(
+      /votacao\[0\] fora do formato — proposicao_url: link precisa ser http\(s\)/,
+    );
+    await expect(comTabelas([{ ...parlamentarValido, referencia_data: '28/10/2026' }], [votacaoValida]).listarParlamentares()).rejects.toThrow(
+      /parlamentar\[0\] fora do formato — referencia_data: data no formato AAAA-MM-DD/,
+    );
+    await expect(comTabelas([parlamentarValido], [{ ...votacaoValida, data: '2026-10' }]).listarVotacoes()).rejects.toThrow(
+      /votacao\[0\] fora do formato — data: data no formato AAAA-MM-DD/,
+    );
+    await expect(comTabelas([{ ...parlamentarValido, nome: '' }], [votacaoValida]).listarParlamentares()).rejects.toThrow(
+      /parlamentar\[0\] fora do formato — nome/,
+    );
+    await expect(comTabelas([{ ...parlamentarValido, id: '' }], [votacaoValida]).listarParlamentares()).rejects.toThrow(
+      /parlamentar\[0\] fora do formato — id/,
+    );
+    await expect(comTabelas([parlamentarValido], [{ ...votacaoValida, resultado: 'desconhecido' }]).listarVotacoes()).rejects.toThrow(
+      /votacao\[0\] fora do formato — resultado/,
+    );
+    await expect(comTabelas([parlamentarValido], [{ ...votacaoValida, placar_sim: -1 }]).listarVotacoes()).rejects.toThrow(
+      /votacao\[0\] fora do formato — placar_sim/,
+    );
+    await expect(comTabelas([parlamentarValido], [{ ...votacaoValida, placar_nao: 1.5 }]).listarVotacoes()).rejects.toThrow(
+      /votacao\[0\] fora do formato — placar_nao/,
+    );
+  });
 });
 
 describe('configuração: a chave secreta nunca entra', () => {
@@ -274,4 +371,40 @@ describe('configuração: a chave secreta nunca entra', () => {
     expect(fonteDeDados(com(CHAVE)).origem).toEqual({ tipo: 'supabase', url: URL_DO_PROJETO });
     expect(() => fonteDeDados(com('sb_secret_x', 'https://outro.supabase.co'))).toThrow(/chave secreta/);
   });
+});
+
+describe('regressão: perfil deriva votos de registrosDoParlamentar sem duplicar leitura de /rest/v1/voto', () => {
+  it.each([
+    { quantidade: 500, requisicoesEsperadas: 1 },
+    { quantidade: 1500, requisicoesEsperadas: 2 },
+    { quantidade: 2500, requisicoesEsperadas: 3 },
+  ])(
+    'com $quantidade votos, envia $requisicoesEsperadas requisição(ões) a /rest/v1/voto (1 por 1.000 linhas)',
+    async ({ quantidade, requisicoesEsperadas }) => {
+      const votacoes = Array.from({ length: quantidade }, (_, i) => {
+        const dia = String((i % 28) + 1).padStart(2, '0');
+        const mes = String(((Math.floor(i / 28)) % 12) + 1).padStart(2, '0');
+        const ano = 2023 + Math.floor(i / (28 * 12));
+        const data = `${ano}-${mes}-${dia}`;
+        return votacao(`camara:${String(i + 1).padStart(5, '0')}-1`, data);
+      });
+      const votos = votacoes.map((v) => voto(v.id, 'camara:1'));
+      const base = coleta({
+        parlamentares: [parlamentar('camara:1', 'Ana')],
+        votacoes,
+        votos,
+      });
+
+      const rede = postgrestDeMentira(base);
+      const supabase = criarFonteDoSupabase(config, { fetch: rede.fetch });
+      const arquivo = criarFonteDaColeta(lerColeta(base, 'sintetica'), { tipo: 'exemplo' });
+
+      const registros = await supabase.registrosDoParlamentar('camara:1');
+      const derivado = votosRecentesDosRegistros(registros, LIMITE_PADRAO);
+
+      const requisicoesDeVoto = rede.pedidos.filter((p) => p.tabela === 'voto');
+      expect(requisicoesDeVoto).toHaveLength(requisicoesEsperadas);
+      expect(derivado).toEqual(await arquivo.votosDoParlamentar('camara:1', { limite: LIMITE_PADRAO }));
+    },
+  );
 });

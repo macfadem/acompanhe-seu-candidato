@@ -7,8 +7,15 @@ import {
   iniciais,
   lerIdsParaComparar,
 } from '../src/apresentacao/formatos';
-import { agruparPorMes, grupoDoRegistro, resumirRegistros, votacoesEmComum } from '../src/apresentacao/registros';
-import { votacao, voto } from './apoio';
+import {
+  agruparPorMes,
+  grupoDoRegistro,
+  resumirRegistros,
+  votacoesEmComum,
+  votosRecentesDosRegistros,
+} from '../src/apresentacao/registros';
+import { criarFonteDaColeta, LIMITE_PADRAO } from '../src/fontes/coleta';
+import { coleta, parlamentar, votacao, voto } from './apoio';
 
 const v1 = votacao('camara:1-1', '2026-09-10');
 const v2 = votacao('camara:2-1', '2026-09-24');
@@ -32,6 +39,91 @@ describe('resumirRegistros', () => {
     const resumo = resumirRegistros([]);
     expect(resumo).toMatchObject({ votacoes: 0, comRegistro: 0 });
     expect(Object.keys(resumo.porCategoria)).toEqual([...CATEGORIAS_VOTO]);
+  });
+});
+
+describe('votosRecentesDosRegistros', () => {
+  const origem = { tipo: 'exemplo' } as const;
+
+  it('bate exatamente com votosDoParlamentar em histórico vazio, parcial e com desempate no mesmo dia', async () => {
+    const fonte = criarFonteDaColeta(
+      coleta({
+        parlamentares: [
+          parlamentar('camara:1', 'Ana'),
+          parlamentar('camara:2', 'Bruno'),
+          parlamentar('camara:3', 'Carla'),
+        ],
+        votacoes: [
+          votacao('camara:10-1', '2026-09-30'),
+          votacao('camara:11-1', '2026-10-21', { dataHora: '2026-10-21T10:00:00' }),
+          votacao('camara:12-1', '2026-10-21', { dataHora: '2026-10-21T18:30:00' }),
+          votacao('camara:13-1', '2026-10-21', { dataHora: null }),
+          votacao('camara:14-1', '2026-10-21', { dataHora: '2026-10-21T18:30:00' }),
+          votacao('camara:15-1', '2026-10-22', { nominal: false, placar: null }),
+        ],
+        votos: [
+          voto('camara:10-1', 'camara:1'),
+          voto('camara:11-1', 'camara:1'),
+          voto('camara:12-1', 'camara:1'),
+          voto('camara:13-1', 'camara:1'),
+          voto('camara:14-1', 'camara:1'),
+          voto('camara:11-1', 'camara:2', { categoria: 'nao' }),
+          voto('camara:14-1', 'camara:2', { categoria: 'abstencao' }),
+        ],
+      }),
+      origem,
+    );
+
+    // Histórico vazio (só registros nulos)
+    const registrosVazio = await fonte.registrosDoParlamentar('camara:3');
+    expect(votosRecentesDosRegistros(registrosVazio, LIMITE_PADRAO)).toEqual(
+      await fonte.votosDoParlamentar('camara:3', { limite: LIMITE_PADRAO }),
+    );
+    expect(votosRecentesDosRegistros([], LIMITE_PADRAO)).toEqual({ itens: [], total: 0 });
+
+    // Histórico parcial (menos que o limite, com nulos intercalados)
+    const registrosParcial = await fonte.registrosDoParlamentar('camara:2');
+    expect(votosRecentesDosRegistros(registrosParcial, LIMITE_PADRAO)).toEqual(
+      await fonte.votosDoParlamentar('camara:2', { limite: LIMITE_PADRAO }),
+    );
+
+    // Ordem completa com desempate no mesmo dia e corte pelo limite
+    const registrosCompleto = await fonte.registrosDoParlamentar('camara:1');
+    expect(votosRecentesDosRegistros(registrosCompleto, LIMITE_PADRAO)).toEqual(
+      await fonte.votosDoParlamentar('camara:1', { limite: LIMITE_PADRAO }),
+    );
+    expect(votosRecentesDosRegistros(registrosCompleto, 3)).toEqual(
+      await fonte.votosDoParlamentar('camara:1', { limite: 3 }),
+    );
+  });
+
+  it('bate exatamente com votosDoParlamentar em histórico multipágina acima do limite padrão', async () => {
+    const votacoes = Array.from({ length: 140 }, (_, i) => {
+      const dia = String((i % 28) + 1).padStart(2, '0');
+      const mes = String(Math.floor(i / 28) + 1).padStart(2, '0');
+      return votacao(`camara:${String(i + 1).padStart(4, '0')}-1`, `2026-${mes}-${dia}`, {
+        dataHora: i % 5 === 0 ? null : `2026-${mes}-${dia}T${String(10 + (i % 10)).padStart(2, '0')}:00:00`,
+      });
+    });
+    const votos = votacoes
+      .filter((_, i) => i % 7 !== 0)
+      .map((v, i) => voto(v.id, 'camara:1', { categoria: i % 2 === 0 ? 'sim' : 'nao' }));
+    const fonte = criarFonteDaColeta(
+      coleta({ parlamentares: [parlamentar('camara:1', 'Ana')], votacoes, votos }),
+      origem,
+    );
+
+    const registros = await fonte.registrosDoParlamentar('camara:1');
+    const derivado = votosRecentesDosRegistros(registros, LIMITE_PADRAO);
+    const esperado = await fonte.votosDoParlamentar('camara:1', { limite: LIMITE_PADRAO });
+
+    expect(derivado).toEqual(esperado);
+    expect(derivado.itens).toHaveLength(LIMITE_PADRAO);
+    expect(derivado.total).toBe(votos.length);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])('recusa limite inválido (%s)', (limite) => {
+    expect(() => votosRecentesDosRegistros([], limite)).toThrow(RangeError);
   });
 });
 
