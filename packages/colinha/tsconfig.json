@@ -1,17 +1,10 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "target": "es2023",
     "lib": ["es2023", "dom"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "types": [],
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "noImplicitOverride": true,
-    "verbatimModuleSyntax": true,
-    "isolatedModules": true,
-    "skipLibCheck": true,
-    "noEmit": true
+    "types": []
   },
   "include": ["src", "test"]
 }

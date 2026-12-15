@@ -10,8 +10,8 @@ interface Props {
 export function Busca({ acao, valor = '', rotulo, manter = [] }: Props) {
   return (
     <form action={acao} method="get" role="search" className="busca">
-      {manter.map((campo, i) => (
-        <input key={`${campo.nome}-${i}`} type="hidden" name={campo.nome} value={campo.valor} />
+      {manter.map((campo) => (
+        <input key={`${campo.nome}-${campo.valor}`} type="hidden" name={campo.nome} value={campo.valor} />
       ))}
       <label htmlFor="campo-busca">{rotulo}</label>
       <div className="busca-linha">
