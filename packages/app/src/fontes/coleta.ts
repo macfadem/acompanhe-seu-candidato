@@ -69,28 +69,22 @@ export function paraBusca(texto: string): string {
 /** Busca com menos letras do que isso não filtra nada. */
 export const MINIMO_DA_BUSCA_DE_VOTACOES = 2;
 
-/** Cada palavra da busca precisa começar alguma palavra do texto ("escola" acha "escolas"). */
-export function casaComBusca(texto: string, busca: string): boolean {
+function palavrasDaBusca(busca: string | undefined): string[] | null {
+  if (!busca) return null;
   const palavras = paraBusca(busca).split(' ').filter(Boolean);
-  if (palavras.join('').length < MINIMO_DA_BUSCA_DE_VOTACOES) return true;
+  if (palavras.join('').length < MINIMO_DA_BUSCA_DE_VOTACOES) return null;
+  return palavras;
+}
+
+function casaComPalavras(texto: string, palavras: readonly string[]): boolean {
   const comEspaco = ` ${texto}`;
   return palavras.every((palavra) => comEspaco.includes(` ${palavra}`));
 }
 
-interface Classificada {
-  tipo: TipoDeVotacao;
-  temas: IdTema[];
-  textoDeBusca: string;
-}
-
-function classificar(v: Votacao): Classificada {
-  const p = v.proposicao;
-  const identificacao = p ? `${p.sigla} ${p.numero} ${p.ano ?? ''}` : '';
-  return {
-    tipo: tipoDaVotacao(v),
-    temas: temasDaVotacao(v),
-    textoDeBusca: paraBusca(`${identificacao} ${p?.ementa ?? ''} ${v.descricao}`),
-  };
+/** Cada palavra da busca precisa começar alguma palavra do texto ("escola" acha "escolas"). */
+export function casaComBusca(texto: string, busca: string): boolean {
+  const palavras = palavrasDaBusca(busca);
+  return palavras === null ? true : casaComPalavras(texto, palavras);
 }
 
 /** Mesma proposição na mesma casa: sigla, número e ano. */
@@ -133,14 +127,47 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
     if (!Number.isInteger(deslocamento) || deslocamento < 0) throw new RangeError(`deslocamento inválido: ${deslocamento}`);
   };
 
-  const classificacao = new Map(coleta.votacoes.map((v) => [v.id, classificar(v)]));
-  const passaNoFiltro = (v: Votacao, { casa, tipos, tema, busca }: FiltroDeVotacoes): boolean => {
-    const c = classificacao.get(v.id);
-    if (!c) return false;
+  const tiposPorId = new Map<string, TipoDeVotacao>();
+  const temasPorId = new Map<string, IdTema[]>();
+  const textoDeBuscaPorId = new Map<string, string>();
+
+  const tipoDe = (v: Votacao): TipoDeVotacao => {
+    let tipo = tiposPorId.get(v.id);
+    if (tipo === undefined) {
+      tipo = tipoDaVotacao(v);
+      tiposPorId.set(v.id, tipo);
+    }
+    return tipo;
+  };
+
+  const temasDe = (v: Votacao): IdTema[] => {
+    let temas = temasPorId.get(v.id);
+    if (temas === undefined) {
+      temas = temasDaVotacao(v);
+      temasPorId.set(v.id, temas);
+    }
+    return temas;
+  };
+
+  const textoDeBuscaDe = (v: Votacao): string => {
+    let texto = textoDeBuscaPorId.get(v.id);
+    if (texto === undefined) {
+      const p = v.proposicao;
+      const identificacao = p ? `${p.sigla} ${p.numero} ${p.ano ?? ''}` : '';
+      texto = paraBusca(`${identificacao} ${p?.ementa ?? ''} ${v.descricao}`);
+      textoDeBuscaPorId.set(v.id, texto);
+    }
+    return texto;
+  };
+
+  const passaNoFiltro = (v: Votacao, { casa, tipos, tema }: FiltroDeVotacoes, palavras: readonly string[] | null): boolean => {
     if (casa && v.casa !== casa) return false;
-    if (tipos && !tipos.includes(c.tipo)) return false;
-    if (tema === OUTROS_ASSUNTOS ? c.temas.length > 0 : tema && !c.temas.includes(tema)) return false;
-    if (busca && !casaComBusca(c.textoDeBusca, busca)) return false;
+    if (tipos && (tipos.length === 0 || !tipos.includes(tipoDe(v)))) return false;
+    if (tema) {
+      const temas = temasDe(v);
+      if (tema === OUTROS_ASSUNTOS ? temas.length > 0 : !temas.includes(tema)) return false;
+    }
+    if (palavras && !casaComPalavras(textoDeBuscaDe(v), palavras)) return false;
     return true;
   };
 
@@ -184,7 +211,8 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
     async listarVotacoes({ limite = LIMITE_PADRAO, deslocamento = 0, ...filtro } = {}) {
       conferirLimite(limite);
       conferirDeslocamento(deslocamento);
-      const todas = maisRecentes.filter((v) => passaNoFiltro(v, filtro));
+      const palavras = palavrasDaBusca(filtro.busca);
+      const todas = maisRecentes.filter((v) => passaNoFiltro(v, filtro, palavras));
       return { itens: todas.slice(deslocamento, deslocamento + limite), total: todas.length };
     },
     async buscarVotacao(casa, idCasa) {
