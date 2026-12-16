@@ -86,13 +86,94 @@ jobs:
           ANO: ${{ steps.ciclo.outputs.ano }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/tse"
-          curl -fsSL --retry 3 --retry-delay 10 -o "$RUNNER_TEMP/tse/cand.zip" \
+          TSE_DIR="$RUNNER_TEMP/tse"
+          EXTRACT_DIR="$TSE_DIR/extraido"
+          ZIP="$TSE_DIR/cand.zip"
+          CSV_NAME="consulta_cand_${ANO}_BRASIL.csv"
+          CSV="$TSE_DIR/$CSV_NAME"
+          MAX_ZIP_BYTES=209715200
+          MAX_CSV_BYTES=536870912
+
+          rm -rf "$TSE_DIR"
+          mkdir -p "$EXTRACT_DIR"
+
+          curl -fsSL \
+            --proto =https --proto-redir =https \
+            --max-redirs 5 \
+            --connect-timeout 30 \
+            --max-time 300 \
+            --max-filesize "$MAX_ZIP_BYTES" \
+            --retry 3 --retry-delay 10 \
+            -o "$ZIP" \
             "https://cdn.tse.jus.br/estatistica/sead/odsele/consulta_cand/consulta_cand_${ANO}.zip"
-          unzip -o -q "$RUNNER_TEMP/tse/cand.zip" "consulta_cand_${ANO}_BRASIL.csv" -d "$RUNNER_TEMP/tse" || {
-            echo "::error title=Candidatos TSE::consulta_cand_${ANO}_BRASIL.csv não está no zip — o TSE mudou o pacote."
+
+          ZIP_SIZE="$(wc -c < "$ZIP")"
+          if [ "$ZIP_SIZE" -gt "$MAX_ZIP_BYTES" ]; then
+            echo "::error title=Candidatos TSE::Arquivo zip excede o limite de ${MAX_ZIP_BYTES} bytes (${ZIP_SIZE} bytes)."
+            exit 1
+          fi
+
+          python3 - "$ZIP" "$CSV_NAME" "$MAX_CSV_BYTES" <<'PY'
+          import stat
+          import sys
+          import zipfile
+
+          zip_path, csv_name, max_bytes = sys.argv[1], sys.argv[2], int(sys.argv[3])
+          try:
+              zf = zipfile.ZipFile(zip_path)
+          except zipfile.BadZipFile as exc:
+              print(f"::error title=Candidatos TSE::Arquivo zip inválido: {exc}")
+              sys.exit(1)
+
+          with zf:
+              matches = [info for info in zf.infolist() if info.filename == csv_name]
+              if not matches:
+                  print(f"::error title=Candidatos TSE::{csv_name} não está no zip — o TSE mudou o pacote.")
+                  sys.exit(1)
+              if len(matches) > 1:
+                  print(f"::error title=Candidatos TSE::Múltiplas entradas para {csv_name} encontradas no zip.")
+                  sys.exit(1)
+
+              info = matches[0]
+              mode = info.external_attr >> 16
+              file_type = stat.S_IFMT(mode)
+              if info.is_dir() or stat.S_ISLNK(mode) or (file_type != 0 and file_type != stat.S_IFREG):
+                  print(f"::error title=Candidatos TSE::{csv_name} no zip não é um arquivo regular (modo {oct(mode)}).")
+                  sys.exit(1)
+              if info.file_size > max_bytes:
+                  print(
+                      f"::error title=Candidatos TSE::{csv_name} excede o limite descomprimido de "
+                      f"{max_bytes} bytes ({info.file_size} bytes)."
+                  )
+                  sys.exit(1)
+          PY
+
+          unzip -o -q "$ZIP" "$CSV_NAME" -d "$EXTRACT_DIR" || {
+            echo "::error title=Candidatos TSE::Falha ao extrair ${CSV_NAME} do zip."
             exit 1
           }
+
+          EXTRACTED="$EXTRACT_DIR/$CSV_NAME"
+          if [ ! -f "$EXTRACTED" ] || [ -L "$EXTRACTED" ]; then
+            echo "::error title=Candidatos TSE::${CSV_NAME} extraído não é um arquivo regular."
+            rm -rf "$EXTRACT_DIR"
+            exit 1
+          fi
+
+          CSV_SIZE="$(wc -c < "$EXTRACTED")"
+          if [ "$CSV_SIZE" -gt "$MAX_CSV_BYTES" ]; then
+            echo "::error title=Candidatos TSE::${CSV_NAME} extraído excede o limite de ${MAX_CSV_BYTES} bytes (${CSV_SIZE} bytes)."
+            rm -rf "$EXTRACT_DIR"
+            exit 1
+          fi
+
+          mv "$EXTRACTED" "$CSV"
+          rmdir "$EXTRACT_DIR"
+
+          if [ ! -f "$CSV" ] || [ -L "$CSV" ]; then
+            echo "::error title=Candidatos TSE::${CSV_NAME} final não é um arquivo regular."
+            exit 1
+          fi
       - name: Importar (sem banco)
         if: steps.ciclo.outputs.seguir == 'sim' && env.BANCO_CONFIGURADO != 'true'
         env:
