@@ -188,15 +188,96 @@ export function ehIdTema(valor: string): valor is IdTema {
   return TEMAS.some((t) => t.id === valor);
 }
 
-function paraExpressao(palavra: string): string {
-  const noComeco = palavra.startsWith('^');
-  const prefixo = palavra.endsWith('*');
-  const miolo = palavra.slice(noComeco ? 1 : 0, prefixo ? -1 : undefined);
-  const escapado = miolo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, ' +');
-  return `${noComeco ? '^' : '(?<![a-z0-9])'}${escapado}${prefixo ? '' : '(?![a-z0-9])'}`;
+interface NoTrie {
+  filhos: (NoTrie | undefined)[];
+  exatos: number[] | null;
+  prefixos: number[] | null;
+  inicioExatos: number[] | null;
+  inicioPrefixos: number[] | null;
 }
 
-const EXPRESSOES = TEMAS.map((tema) => ({ id: tema.id, expressao: new RegExp(tema.palavras.map(paraExpressao).join('|')) }));
+const INVALIDO = 255;
+const TAMANHO_ALFABETO = 38; // a-z (26) + 0-9 (10) + ' ' (1) + '-' (1)
+const INDICE_CARACTERE = new Uint8Array(128).fill(INVALIDO);
+for (let c = 97; c <= 122; c++) INDICE_CARACTERE[c] = c - 97; // a-z -> 0..25
+for (let c = 48; c <= 57; c++) INDICE_CARACTERE[c] = 26 + (c - 48); // 0-9 -> 26..35
+INDICE_CARACTERE[32] = 36; // ' '
+INDICE_CARACTERE[45] = 37; // '-'
+
+function ehCaractereDePalavra(codigo: number): boolean {
+  return (codigo >= 97 && codigo <= 122) || (codigo >= 48 && codigo <= 57);
+}
+
+function criarNoTrie(): NoTrie {
+  return {
+    filhos: new Array<NoTrie | undefined>(TAMANHO_ALFABETO),
+    exatos: null,
+    prefixos: null,
+    inicioExatos: null,
+    inicioPrefixos: null,
+  };
+}
+
+function adicionarTema(lista: number[] | null, indiceTema: number): number[] {
+  if (lista === null) return [indiceTema];
+  if (!lista.includes(indiceTema)) lista.push(indiceTema);
+  return lista;
+}
+
+function construirTrieDeTemas(): NoTrie {
+  const raiz = criarNoTrie();
+  for (let indiceTema = 0; indiceTema < TEMAS.length; indiceTema++) {
+    const tema = TEMAS[indiceTema];
+    if (tema === undefined) continue;
+    for (const palavra of tema.palavras) {
+      const noComeco = palavra.startsWith('^');
+      const prefixo = palavra.endsWith('*');
+      const miolo = palavra.slice(noComeco ? 1 : 0, prefixo ? -1 : undefined);
+      let no = raiz;
+      for (let i = 0; i < miolo.length; i++) {
+        const codigo = miolo.charCodeAt(i);
+        const slot = codigo < 128 ? (INDICE_CARACTERE[codigo] ?? INVALIDO) : INVALIDO;
+        if (slot === INVALIDO) {
+          throw new Error(`Caractere não suportado no padrão de tema "${palavra}": "${miolo[i]}"`);
+        }
+        let proximo = no.filhos[slot];
+        if (proximo === undefined) {
+          proximo = criarNoTrie();
+          no.filhos[slot] = proximo;
+        }
+        no = proximo;
+      }
+      if (noComeco) {
+        if (prefixo) {
+          no.inicioPrefixos = adicionarTema(no.inicioPrefixos, indiceTema);
+        } else {
+          no.inicioExatos = adicionarTema(no.inicioExatos, indiceTema);
+        }
+      } else if (prefixo) {
+        no.prefixos = adicionarTema(no.prefixos, indiceTema);
+      } else {
+        no.exatos = adicionarTema(no.exatos, indiceTema);
+      }
+    }
+  }
+  return raiz;
+}
+
+const TRIE_DE_TEMAS = construirTrieDeTemas();
+const TEMAS_MARCADOS = new Uint32Array(TEMAS.length);
+let geracaoDeBusca = 0;
+
+function marcarTemas(indices: readonly number[], geracao: number): boolean {
+  let marcouNovo = false;
+  for (let k = 0; k < indices.length; k++) {
+    const idx = indices[k];
+    if (idx !== undefined && TEMAS_MARCADOS[idx] !== geracao) {
+      TEMAS_MARCADOS[idx] = geracao;
+      marcouNovo = true;
+    }
+  }
+  return marcouNovo;
+}
 
 /**
  * Temas pela ementa da proposição (ou pela descrição da votação, quando não há ementa),
@@ -204,5 +285,63 @@ const EXPRESSOES = TEMAS.map((tema) => ({ id: tema.id, expressao: new RegExp(tem
  */
 export function temasDaVotacao(votacao: VotacaoParaClassificar): IdTema[] {
   const texto = normalizarTexto(votacao.proposicao?.ementa || votacao.descricao);
-  return EXPRESSOES.filter(({ expressao }) => expressao.test(texto)).map(({ id }) => id);
+  const tamanho = texto.length;
+  if (tamanho === 0) return [];
+
+  geracaoDeBusca += 1;
+  if (geracaoDeBusca === 0xffffffff) {
+    TEMAS_MARCADOS.fill(0);
+    geracaoDeBusca = 1;
+  }
+  const geracao = geracaoDeBusca;
+  let temAlgum = false;
+  let anteriorEhPalavra = false;
+  const filhosRaiz = TRIE_DE_TEMAS.filhos;
+
+  for (let i = 0; i < tamanho; i++) {
+    const codigo = texto.charCodeAt(i);
+    const atualEhPalavra = ehCaractereDePalavra(codigo);
+    if (!anteriorEhPalavra && codigo < 128) {
+      const slotInicial = INDICE_CARACTERE[codigo];
+      if (slotInicial !== undefined && slotInicial !== INVALIDO) {
+        let no: NoTrie | undefined = filhosRaiz[slotInicial];
+        const noComeco = i === 0;
+        let j = i + 1;
+        while (no !== undefined) {
+          if (no.prefixos !== null && marcarTemas(no.prefixos, geracao)) {
+            temAlgum = true;
+          }
+          if (noComeco && no.inicioPrefixos !== null && marcarTemas(no.inicioPrefixos, geracao)) {
+            temAlgum = true;
+          }
+          if ((no.exatos !== null || (noComeco && no.inicioExatos !== null)) && (j === tamanho || !ehCaractereDePalavra(texto.charCodeAt(j)))) {
+            if (no.exatos !== null && marcarTemas(no.exatos, geracao)) {
+              temAlgum = true;
+            }
+            if (noComeco && no.inicioExatos !== null && marcarTemas(no.inicioExatos, geracao)) {
+              temAlgum = true;
+            }
+          }
+          if (j === tamanho) break;
+          const proxCodigo = texto.charCodeAt(j);
+          if (proxCodigo >= 128) break;
+          const proxSlot = INDICE_CARACTERE[proxCodigo];
+          if (proxSlot === undefined || proxSlot === INVALIDO) break;
+          no = no.filhos[proxSlot];
+          j += 1;
+        }
+      }
+    }
+    anteriorEhPalavra = atualEhPalavra;
+  }
+
+  if (!temAlgum) return [];
+  const resultado: IdTema[] = [];
+  for (let i = 0; i < TEMAS.length; i++) {
+    const tema = TEMAS[i];
+    if (tema !== undefined && TEMAS_MARCADOS[i] === geracao) {
+      resultado.push(tema.id);
+    }
+  }
+  return resultado;
 }
