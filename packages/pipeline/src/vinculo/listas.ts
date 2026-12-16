@@ -113,9 +113,12 @@ export async function listaCamara(
   }
 
   const porLegislatura = await Promise.all(legislaturas.map(coletarLegislatura));
+  const idsNaAtual = new Set<string>();
   const porId = new Map<string, ParlamentarLista>();
-  for (const itens of porLegislatura) {
+  for (const [i, itens] of porLegislatura.entries()) {
+    const ehAtual = legislaturas[i] === atual;
     for (const item of itens) {
+      if (ehAtual) idsNaAtual.add(item.id);
       if (porId.has(item.id)) continue; // fica a legislatura mais recente
       porId.set(item.id, item);
     }
@@ -124,7 +127,27 @@ export async function listaCamara(
   const csv = await csvPromise;
   if (!csv.ok) throw csv.erro;
   const civis = nomesCivisCamara(csv.texto);
-  for (const p of porId.values()) p.nomeCivil = civis.get(p.idCasa) ?? null;
+  let comNomeCivil = 0;
+  let comNomeCivilNaAtual = 0;
+  for (const p of porId.values()) {
+    const civil = civis.get(p.idCasa) ?? null;
+    p.nomeCivil = civil;
+    if (civil !== null) {
+      comNomeCivil++;
+      if (idsNaAtual.has(p.id)) comNomeCivilNaAtual++;
+    }
+  }
+  const incluiAtual = legislaturas.includes(atual);
+  if (incluiAtual && comNomeCivilNaAtual < minimo) {
+    throw new ErroFormato(
+      `Câmara deputados.csv: só ${comNomeCivilNaAtual} nomes civis na legislatura ${atual} (esperado ≥ ${minimo}) — arquivo incompleto?`,
+    );
+  }
+  if (!incluiAtual && porId.size > 0 && comNomeCivil === 0) {
+    throw new ErroFormato(
+      `Câmara deputados.csv: nenhum dos ${porId.size} deputados recebeu nome civil — formato mudou ou arquivo incompleto?`,
+    );
+  }
   return [...porId.values()];
 }
 
@@ -138,9 +161,12 @@ export function nomesCivisCamara(csv: string): Map<string, string> {
   if (iUri < 0 || iCivil < 0) throw new ErroFormato('Câmara deputados.csv sem as colunas "uri" e "nomeCivil".');
   const mapa = new Map<string, string>();
   for (const campos of linhas) {
-    const id = /\/deputados\/(\d+)$/.exec(campos[iUri]?.trim() ?? '')?.[1];
+    const id = /\/deputados\/(\d+)\/?$/.exec(campos[iUri]?.trim() ?? '')?.[1];
     const civil = campos[iCivil]?.trim();
     if (id && civil) mapa.set(id, civil);
+  }
+  if (mapa.size === 0) {
+    throw new ErroFormato('Câmara deputados.csv sem nenhum nome civil válido (arquivo vazio ou formato de URI inesperado).');
   }
   return mapa;
 }
