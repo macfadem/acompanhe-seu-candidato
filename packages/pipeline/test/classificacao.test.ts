@@ -143,6 +143,79 @@ describe('temasDaVotacao', () => {
     expect(temasDaVotacao({ descricao: 'Mantido o texto.', proposicao: null })).toEqual([]);
   });
 
+  it('trata fronteiras com hífen corretamente (ex.: pre-sal)', () => {
+    expect(temas('Exploração do pré-sal brasileiro')).toEqual(['energia']);
+    expect(temas('Exploração de a-pre-sal na bacia')).toEqual(['energia']);
+    expect(temas('Regime do pre-sal-2 no litoral')).toEqual(['energia']);
+    expect(temas('Camada xpre-sal não deve casar')).toEqual([]);
+    expect(temas('Solo pre-salino não deve casar')).toEqual([]);
+  });
+
+  it('trata pontuação, frases compostas com espaços extras e textos vazios', () => {
+    expect(temas('"(saúde)", "educação": petróleo/carvão.')).toEqual(['educacao', 'energia', 'saude']);
+    expect(temas('  Programa\tBolsa   Família\ne  plano   de\nsaúde  ')).toEqual(['social', 'consumidor', 'saude']);
+    expect(temas('Altera a Lei de\n\tcrédito   extraordinário   para   defesa   civil')).toEqual(['cidades', 'economia']);
+    expect(temasDaVotacao({ descricao: '', proposicao: null })).toEqual([]);
+    expect(temasDaVotacao({ descricao: '   \t\n  ', proposicao: null })).toEqual([]);
+    expect(temasDaVotacao({ descricao: 'Mantido o texto.', proposicao: proposicao('') })).toEqual([]);
+    expect(temasDaVotacao({ descricao: 'Crédito extraordinário', proposicao: proposicao('   ') })).toEqual([]);
+  });
+
+  it('é equivalente à semântica de referência com RegExp para todos os padrões de TEMAS e ementas', () => {
+    const paraExpressaoRef = (palavra: string): string => {
+      const noComeco = palavra.startsWith('^');
+      const prefixo = palavra.endsWith('*');
+      const miolo = palavra.slice(noComeco ? 1 : 0, prefixo ? -1 : undefined);
+      const escapado = miolo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, ' +');
+      return `${noComeco ? '^' : '(?<![a-z0-9])'}${escapado}${prefixo ? '' : '(?![a-z0-9])'}`;
+    };
+    const expressoesRef = TEMAS.map((tema) => ({
+      id: tema.id,
+      expressao: new RegExp(tema.palavras.map(paraExpressaoRef).join('|')),
+    }));
+    const temasRef = (textoBruto: string) => {
+      const texto = normalizarTexto(textoBruto);
+      return expressoesRef.filter(({ expressao }) => expressao.test(texto)).map(({ id }) => id);
+    };
+
+    const amostras: string[] = [
+      '',
+      '   ',
+      'Mantido o texto.',
+      'Institui a Política Nacional de Bioeconomia, em articulação com a implementação de diretrizes e bases do planejamento do desenvolvimento nacional equilibrado',
+      'Estabelece prioridade no acesso ao Programa Minha Casa, Minha Vida algumas categorias de famílias, especialmente aquelas com crianças e adolescentes e com pessoas com câncer',
+      'Altera os arts. 40, 198 e 201 da Constituição Federal, para estabelecer o direito à aposentadoria diferenciada aos agentes comunitários de saúde e aos agentes de combate às endemias',
+      'Altera a Lei nº 7.716, de 5 de janeiro de 1989, para incluir os crimes praticados em razão de misoginia.',
+      'Dispõe sobre a redução de alíquotas da Contribuição para o PIS/Pasep e da Cofins incidentes sobre a indústria química e petroquímica',
+      'Denomina "Senado Cultural - Senador Fulano" o espaço do Senado Federal',
+      'Institui a Política Nacional de Inserção Produtiva de Mulheres, denominada "Mulheres em Movimento"',
+      'Exploração do pré-sal, a-pre-sal, xpre-sal e pre-salino',
+      'Dispõe sobre telecomunicações, internet e defesa do consumidor no Brasil',
+    ];
+
+    for (const tema of TEMAS) {
+      for (const palavra of tema.palavras) {
+        const miolo = palavra.replace(/^\^/, '').replace(/\*$/, '');
+        amostras.push(
+          miolo,
+          `${miolo} complementar`,
+          `dispõe sobre ${miolo} nacional`,
+          `(${miolo}), "${miolo}".`,
+          `x${miolo}`,
+          `${miolo}z`,
+          `a-${miolo}`,
+          `${miolo}-b`,
+          `${miolo}123`,
+          `9${miolo}`,
+        );
+      }
+    }
+
+    for (const amostra of amostras) {
+      expect(temas(amostra), `amostra: ${JSON.stringify(amostra)}`).toEqual(temasRef(amostra));
+    }
+  });
+
   it('a lista é consistente: ids únicos, ordem alfabética do nome e palavras já sem acento', () => {
     const ids = TEMAS.map((t) => t.id);
     expect(new Set(ids).size).toBe(ids.length);
