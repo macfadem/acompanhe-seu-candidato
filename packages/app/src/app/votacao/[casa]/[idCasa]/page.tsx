@@ -15,16 +15,22 @@ import { VotosPorPartido } from '@/componentes/VotosPorPartido';
 
 type Props = { params: Promise<{ casa: string; idCasa: string }> };
 
+const ID_VOTACAO = /^[0-9]{1,12}(-[0-9]{1,6})?$/;
+
+const carregarResumo = cache(async (casa: string, idCasa: string) => {
+  if (!ehCasa(casa) || !ID_VOTACAO.test(idCasa)) return null;
+  return fonteDeDados().buscarResumoVotacao(casa, idCasa);
+});
+
 const carregar = cache(async (casa: string, idCasa: string) => {
-  if (!ehCasa(casa) || !/^[0-9]{1,12}(-[0-9]{1,6})?$/.test(idCasa)) return null;
+  if (!ehCasa(casa) || !ID_VOTACAO.test(idCasa)) return null;
   return fonteDeDados().buscarVotacao(casa, idCasa);
 });
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { casa, idCasa } = await params;
-  const detalhe = await carregar(casa, decodeURIComponent(idCasa));
-  if (!detalhe) return { title: 'Página não encontrada' };
-  const { votacao } = detalhe;
+  const votacao = await carregarResumo(casa, decodeURIComponent(idCasa));
+  if (!votacao) return { title: 'Página não encontrada' };
   return { title: `${tituloDaVotacao(votacao).slice(0, 60)}, ${formatarData(votacao.data)}` };
 }
 
@@ -113,7 +119,9 @@ export default async function PaginaDaVotacao({ params }: Props) {
               <ul className="nomes">
                 {itens.map(({ voto, parlamentar }) => (
                   <li key={parlamentar.id}>
-                    <Link href={caminhoDoParlamentar(parlamentar)}>{parlamentar.nome}</Link>
+                    <Link href={caminhoDoParlamentar(parlamentar)} prefetch={false}>
+                      {parlamentar.nome}
+                    </Link>
                     <span className="sigla">{partidoUf(voto.partido, voto.uf)}</span>
                   </li>
                 ))}

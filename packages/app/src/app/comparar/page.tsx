@@ -68,7 +68,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
           {escolhidos.map((x) => (
             <li key={x.id}>
               {x.nome}
-              <Link href={caminhoDeComparar(ids.filter((id) => id !== x.id))} aria-label={`Tirar ${x.nome} da comparação`}>
+              <Link href={caminhoDeComparar(ids.filter((id) => id !== x.id))} prefetch={false} aria-label={`Tirar ${x.nome} da comparação`}>
                 Tirar
               </Link>
             </li>
@@ -103,7 +103,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                 key={x.id}
                 parlamentar={x}
                 acao={
-                  <Link href={caminhoDeComparar([...ids, x.id])} className="botao-leve" aria-label={`Incluir ${x.nome}`}>
+                  <Link href={caminhoDeComparar([...ids, x.id])} prefetch={false} className="botao-leve" aria-label={`Incluir ${x.nome}`}>
                     Incluir
                   </Link>
                 }
@@ -126,7 +126,9 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                     <td />
                     {escolhidos.map((x) => (
                       <th key={x.id} scope="col">
-                        <Link href={caminhoDoParlamentar(x)}>{x.nome}</Link>
+                        <Link href={caminhoDoParlamentar(x)} prefetch={false}>
+                          {x.nome}
+                        </Link>
                       </th>
                     ))}
                   </tr>
@@ -196,7 +198,9 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                       {emComum.slice(0, LIMITE_DE_LINHAS).map(({ votacao, votos }) => (
                         <tr key={votacao.id}>
                           <th scope="row">
-                            <Link href={caminhoDaVotacao(votacao)}>{tituloDaVotacao(votacao)}</Link>
+                            <Link href={caminhoDaVotacao(votacao)} prefetch={false}>
+                              {tituloDaVotacao(votacao)}
+                            </Link>
                             <time dateTime={votacao.data}>{formatarData(votacao.data)}</time>
                           </th>
                           {votos.map((voto, i) => (

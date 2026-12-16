@@ -37,7 +37,9 @@ export function ListaDeVotos({ parlamentar, itens }: Props) {
               </time>
               <div className={estilos.corpo}>
                 <h3 id={idTitulo} className={estilos.titulo}>
-                  <Link href={caminhoDaVotacao(votacao)}>{tituloDaVotacao(votacao)}</Link>
+                  <Link href={caminhoDaVotacao(votacao)} prefetch={false}>
+                    {tituloDaVotacao(votacao)}
+                  </Link>
                 </h3>
                 <Etiquetas votacao={votacao} />
                 {votacao.proposicao?.ementa ? <p className={estilos.ementa}>{votacao.proposicao.ementa}</p> : null}
@@ -63,7 +65,9 @@ export function ListaDeVotos({ parlamentar, itens }: Props) {
                 <p className={estilos.links}>
                   <a href={votacao.urlFonte}>Ver na fonte oficial</a>
                   {votacao.proposicao?.url ? <a href={votacao.proposicao.url}>Ver a proposição</a> : null}
-                  <Link href={caminhoDaVotacao(votacao)}>Como os outros votaram</Link>
+                  <Link href={caminhoDaVotacao(votacao)} prefetch={false}>
+                    Como os outros votaram
+                  </Link>
                 </p>
               </div>
             </article>

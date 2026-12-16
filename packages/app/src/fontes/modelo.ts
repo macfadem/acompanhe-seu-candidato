@@ -92,5 +92,6 @@ export interface FonteDeDados {
   registrosDoParlamentar(parlamentarId: string): Promise<RegistroNaVotacao[]>;
   /** Mais recentes primeiro; `deslocamento` pula as primeiras (paginação). */
   listarVotacoes(opcoes?: FiltroDeVotacoes & { limite?: number; deslocamento?: number }): Promise<PaginaDeVotacoes>;
+  buscarResumoVotacao(casa: Casa, idCasa: string): Promise<Votacao | null>;
   buscarVotacao(casa: Casa, idCasa: string): Promise<DetalheDaVotacao | null>;
 }

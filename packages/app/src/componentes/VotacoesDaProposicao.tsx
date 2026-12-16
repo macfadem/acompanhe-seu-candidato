@@ -39,7 +39,9 @@ export function VotacoesDaProposicao({ atual, votacoes }: Props) {
                 <span className="linha-do-tempo-marca">Esta votação</span>
               </div>
             ) : (
-              <Link href={caminhoDaVotacao(v)}>{texto}</Link>
+              <Link href={caminhoDaVotacao(v)} prefetch={false}>
+                {texto}
+              </Link>
             )}
           </li>
         );

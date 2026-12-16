@@ -22,7 +22,9 @@ export function Etiquetas({ votacao, mostrarDecisao = false }: Props) {
       {comTipo ? <li className="etiqueta etiqueta-tipo">{ROTULO_TIPO[tipo]}</li> : null}
       {temas.map((tema) => (
         <li key={tema} className="etiqueta">
-          <Link href={caminhoDoCongresso({ tema })}>{nomeDoTema(tema)}</Link>
+          <Link href={caminhoDoCongresso({ tema })} prefetch={false}>
+            {nomeDoTema(tema)}
+          </Link>
         </li>
       ))}
     </ul>
