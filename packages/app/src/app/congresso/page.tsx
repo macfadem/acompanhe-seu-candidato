@@ -25,13 +25,18 @@ export default async function PaginaDoCongresso({ searchParams }: Props) {
   const recorte = { casa: filtros.casa ?? undefined, tema: filtros.tema ?? undefined, busca: filtros.busca || undefined };
   const tipos = filtros.mostrar === 'tudo' ? undefined : TIPOS_PADRAO;
 
-  const [pagina, comTudo, camara, senado] = await Promise.all([
-    fonte.listarVotacoes({ ...recorte, tipos, limite: POR_PAGINA, deslocamento: (filtros.pagina - 1) * POR_PAGINA }),
-    tipos ? fonte.listarVotacoes({ ...recorte, limite: 1 }) : null,
+  const [pagina, camara, senado] = await Promise.all([
+    fonte.listarVotacoes({
+      ...recorte,
+      tipos,
+      limite: POR_PAGINA,
+      deslocamento: (filtros.pagina - 1) * POR_PAGINA,
+      contarSemTipos: Boolean(tipos),
+    }),
     fonte.listarVotacoes({ casa: 'camara', limite: 1 }),
     fonte.listarVotacoes({ casa: 'senado', limite: 1 }),
   ]);
-  const escondidas = comTudo ? comTudo.total - pagina.total : 0;
+  const escondidas = tipos ? (pagina.totalSemTipos ?? pagina.total) - pagina.total : 0;
   const paginas = Math.max(1, Math.ceil(pagina.total / POR_PAGINA));
 
   return (

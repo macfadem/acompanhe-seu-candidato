@@ -67,6 +67,11 @@ export interface PaginaDeVotacoes {
   /** Mais recentes primeiro. */
   itens: Votacao[];
   total: number;
+  /**
+   * Total de votações que casam com os demais filtros (casa, tema, busca) ignorando `tipos`.
+   * Preenchido apenas quando `contarSemTipos: true` é passado a `listarVotacoes`.
+   */
+  totalSemTipos?: number;
 }
 
 /** De onde vieram os dados — o site mostra isso para quem lê. */
@@ -91,7 +96,9 @@ export interface FonteDeDados {
    */
   registrosDoParlamentar(parlamentarId: string): Promise<RegistroNaVotacao[]>;
   /** Mais recentes primeiro; `deslocamento` pula as primeiras (paginação). */
-  listarVotacoes(opcoes?: FiltroDeVotacoes & { limite?: number; deslocamento?: number }): Promise<PaginaDeVotacoes>;
+  listarVotacoes(
+    opcoes?: FiltroDeVotacoes & { limite?: number; deslocamento?: number; contarSemTipos?: boolean },
+  ): Promise<PaginaDeVotacoes>;
   buscarResumoVotacao(casa: Casa, idCasa: string): Promise<Votacao | null>;
   buscarVotacao(casa: Casa, idCasa: string): Promise<DetalheDaVotacao | null>;
 }
