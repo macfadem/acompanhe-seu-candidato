@@ -29,6 +29,37 @@ describe('CSV do TSE', () => {
     expect(() => [...linhasCsv('"aberta;sem fim\n')]).toThrow(/aspas não fechadas/);
   });
 
+  it('cobre quebras internas, \\r isolado, linhas vazias, separador no fim e aspas no meio do campo', () => {
+    // Quebra de linha dentro de campo entre aspas + aspas duplicadas consecutivas
+    expect([...linhasCsv('"linha 1\nlinha 2";"a""""b";c\r\n"d\r\ne";f')]).toEqual([
+      ['linha 1\nlinha 2', 'a""b', 'c'],
+      ['d\r\ne', 'f'],
+    ]);
+    // \r isolado e linhas vazias ignoradas
+    expect([...linhasCsv('\r\n\n\ra;b\rc;d\r\n\r\ne;f\n')]).toEqual([
+      ['a', 'b'],
+      ['c', 'd'],
+      ['e', 'f'],
+    ]);
+    // Separador no fim da linha e no fim do arquivo
+    expect([...linhasCsv('a;b;\n"c";')]).toEqual([
+      ['a', 'b', ''],
+      ['c', ''],
+    ]);
+    expect([...linhasCsv(';')]).toEqual([['', '']]);
+    expect([...linhasCsv('')]).toEqual([]);
+    expect([...linhasCsv('""')]).toEqual([]);
+    expect([...linhasCsv('""\n')]).toEqual([]);
+    // Aspas literais no meio de campo sem aspas e texto após aspa de fechamento
+    expect([...linhasCsv('a"b;c""d;"e"f')]).toEqual([['a"b', 'c""d', 'ef']]);
+    // Número de linha em aspas não fechadas (incluindo quebras internas)
+    expect(() => [...linhasCsv('a;b\nc;d\n"aberta')]).toThrow('CSV: aspas não fechadas a partir da linha 3');
+    expect(() => [...linhasCsv('a;b\r\n"linha 2\nlinha 3\nlinha 4')]).toThrow(
+      'CSV: aspas não fechadas a partir da linha 4',
+    );
+    expect(() => [...linhasCsv('a;b\n"a""b\nsem fim')]).toThrow('CSV: aspas não fechadas a partir da linha 3');
+  });
+
   it('decodifica Latin-1 (acentos de 1 byte)', () => {
     expect(bytes.toString('utf8')).toContain('\uFFFD'); // como UTF-8, os acentos quebram
     expect(texto).toContain('ANA DA SAÚDE');
@@ -120,6 +151,44 @@ describe('candidatos do TSE (guiado pelo cabeçalho)', () => {
     ]);
     expect(candidatos).toHaveLength(3);
     expect(candidatos[0]?.situacaoTotalizacao).toBe('NOVA SITUAÇÃO'); // guarda o texto oficial
+  });
+
+  it('limita avisos detalhados a 5 por tipo e registra a contagem exata do excedente', () => {
+    const linhas = [...linhasCsv(texto)];
+    const cab = linhas[0] ?? [];
+    const modelo = linhas[1] ?? [];
+    const curta = (linhas[4] ?? []).slice(0, 10);
+    const col = (nome: string) => cab.indexOf(nome);
+    const copia = (mudar: Record<string, string>) => {
+      const l = [...modelo];
+      for (const [k, v] of Object.entries(mudar)) l[col(k)] = v;
+      return l;
+    };
+    const invalidas = Array.from({ length: 200 }, () => curta);
+    const situacoesNovas = Array.from({ length: 8 }, (_, idx) =>
+      copia({
+        SQ_CANDIDATO: String(990000000000 + idx),
+        CD_SIT_TOT_TURNO: '9',
+        DS_SIT_TOT_TURNO: 'NOVA SITUAÇÃO',
+      }),
+    );
+    const csv = serializar([cab, ...invalidas, ...situacoesNovas]);
+    const { avisos, candidatos } = lerCandidatos(csv);
+
+    expect(candidatos).toHaveLength(8);
+    const deLinhaInvalida = avisos.filter((a) => a.tipo === 'linha_invalida');
+    expect(deLinhaInvalida).toHaveLength(6);
+    expect(deLinhaInvalida[5]).toEqual({ tipo: 'linha_invalida', detalhe: '… e mais 195' });
+
+    const deSituacaoNova = avisos.filter((a) => a.tipo === 'situacao_desconhecida');
+    expect(deSituacaoNova).toHaveLength(6);
+    expect(deSituacaoNova[5]).toEqual({ tipo: 'situacao_desconhecida', detalhe: '… e mais 3' });
+
+    // Preserva a ordem de inserção dos tipos
+    expect(avisos.map((a) => a.tipo)).toEqual([
+      ...Array(6).fill('linha_invalida'),
+      ...Array(6).fill('situacao_desconhecida'),
+    ]);
   });
 
   it('resumo para a página da execução: só contagens, com a fonte', () => {
