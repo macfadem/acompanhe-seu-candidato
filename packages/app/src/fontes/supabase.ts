@@ -171,8 +171,10 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
 
   async function lerTabela(tabela: Tabela, filtro: string, ordem: string): Promise<unknown[]> {
     const linhas: unknown[] = [];
+    let ultimo: string | undefined;
     for (let pagina = 0; pagina < LIMITE_DE_PAGINAS; pagina++) {
-      const caminho = `${config.url}/rest/v1/${tabela}?select=${COLUNAS[tabela]}${filtro}&order=${ordem}&limit=${tamanho}&offset=${pagina * tamanho}`;
+      const cursor = ultimo === undefined ? '' : `&${ordem}=gt.${encodeURIComponent(ultimo)}`;
+      const caminho = `${config.url}/rest/v1/${tabela}?select=${COLUNAS[tabela]}${filtro}&order=${ordem}.asc&limit=${tamanho}${cursor}`;
       const resposta = await buscar(caminho, { headers: cabecalhos, signal: AbortSignal.timeout(20_000) });
       if (!resposta.ok) {
         await resposta.body?.cancel().catch(() => {});
@@ -189,6 +191,16 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       if (!Array.isArray(corpo)) throw new Error(`Supabase: a tabela ${tabela} não devolveu uma lista`);
       linhas.push(...corpo);
       if (corpo.length < tamanho) return linhas;
+      const ultimaLinha = corpo[corpo.length - 1];
+      const proximo =
+        typeof ultimaLinha === 'object' && ultimaLinha !== null ? (ultimaLinha as Record<string, unknown>)[ordem] : undefined;
+      if (typeof proximo !== 'string' || proximo.length === 0) {
+        throw new Error(`Supabase: a tabela ${tabela} não devolveu cursor válido em ${ordem}`);
+      }
+      if (ultimo !== undefined && proximo <= ultimo) {
+        throw new Error(`Supabase: a tabela ${tabela} não avançou o cursor em ${ordem}`);
+      }
+      ultimo = proximo;
     }
     throw new Error(`Supabase: a tabela ${tabela} passou de ${LIMITE_DE_PAGINAS} páginas`);
   }

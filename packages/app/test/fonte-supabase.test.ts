@@ -12,7 +12,7 @@ const URL_DO_PROJETO = 'https://abc123.supabase.co';
 const CHAVE = 'sb_publishable_chave_de_teste';
 const config = { url: URL_DO_PROJETO, chave: CHAVE };
 
-/** Um PostgREST de mentira sobre as linhas de uma coleta: limit, offset, order e `coluna=eq.valor`. */
+/** Um PostgREST de mentira sobre as linhas de uma coleta: limit, order (`.asc`/`.desc`), `coluna=eq.valor` e `coluna=gt.valor`. */
 function postgrestDeMentira(dados: ReturnType<typeof coleta> = coletaDeExemplo()) {
   const linhas = paraLinhasBanco(dados as never) as unknown as Record<string, Array<Record<string, unknown>>>;
   const pedidos: Array<{ tabela: string; url: URL; cabecalhos: Record<string, string> }> = [];
@@ -21,16 +21,29 @@ function postgrestDeMentira(dados: ReturnType<typeof coleta> = coletaDeExemplo()
     const url = new URL(String(entrada));
     const tabela = url.pathname.replace('/rest/v1/', '');
     pedidos.push({ tabela, url, cabecalhos: { ...(init?.headers as Record<string, string>) } });
+    if (url.searchParams.has('offset')) {
+      throw new Error(`postgrestDeMentira: parâmetro offset inesperado em ${url.toString()}`);
+    }
     if (estado.falhar) return new Response(JSON.stringify({ code: '42501' }), { status: estado.falhar });
     let selecionadas = [...(linhas[tabela] ?? [])];
     for (const [coluna, valor] of url.searchParams) {
       if (valor.startsWith('eq.')) selecionadas = selecionadas.filter((l) => l[coluna] === valor.slice(3));
+      else if (valor.startsWith('gt.')) selecionadas = selecionadas.filter((l) => String(l[coluna]) > valor.slice(3));
     }
-    const ordem = (url.searchParams.get('order') ?? 'id').split(',');
-    selecionadas.sort((a, b) => ordem.map((c) => String(a[c]).localeCompare(String(b[c]))).find((n) => n !== 0) ?? 0);
+    const ordem = (url.searchParams.get('order') ?? 'id').split(',').map((item) => {
+      const [coluna = 'id', direcao] = item.split('.');
+      return { coluna, sinal: direcao === 'desc' ? -1 : 1 };
+    });
+    selecionadas.sort((a, b) => {
+      for (const { coluna, sinal } of ordem) {
+        const va = String(a[coluna]);
+        const vb = String(b[coluna]);
+        if (va !== vb) return (va < vb ? -1 : 1) * sinal;
+      }
+      return 0;
+    });
     const limite = Number(url.searchParams.get('limit'));
-    const deslocamento = Number(url.searchParams.get('offset'));
-    return new Response(JSON.stringify(selecionadas.slice(deslocamento, deslocamento + limite)), { status: 200 });
+    return new Response(JSON.stringify(selecionadas.slice(0, limite)), { status: 200 });
   }) as typeof fetch;
   return { fetch: fetchDeMentira, pedidos, estado };
 }
@@ -93,6 +106,8 @@ describe('fonte do Supabase: o mesmo resultado da fonte do arquivo', () => {
       expect(p.cabecalhos).not.toHaveProperty('Authorization');
       expect(p.url.origin).toBe(URL_DO_PROJETO);
       expect(Number(p.url.searchParams.get('limit'))).toBe(25);
+      expect(p.url.searchParams.has('offset')).toBe(false);
+      expect(p.url.searchParams.get('order')).toMatch(/\.asc$/);
       const select = p.url.searchParams.get('select');
       expect(select).toBe(colunasEsperadas[p.tabela]);
       expect(select).not.toBe('*');
@@ -404,7 +419,133 @@ describe('regressão: perfil deriva votos de registrosDoParlamentar sem duplicar
 
       const requisicoesDeVoto = rede.pedidos.filter((p) => p.tabela === 'voto');
       expect(requisicoesDeVoto).toHaveLength(requisicoesEsperadas);
+      for (const p of requisicoesDeVoto) expect(p.url.searchParams.has('offset')).toBe(false);
       expect(derivado).toEqual(await arquivo.votosDoParlamentar('camara:1', { limite: LIMITE_PADRAO }));
     },
   );
+});
+
+describe('paginação por cursor keyset em lerTabela', () => {
+  it('pagina múltiplas páginas com order=<coluna>.asc e gt.<cursor> sem enviar offset', async () => {
+    const parlamentares = Array.from({ length: 7 }, (_, i) => parlamentar(`camara:${String(i + 1).padStart(3, '0')}`, `Deputado ${i + 1}`));
+    const votacoes = Array.from({ length: 5 }, (_, i) => votacao(`camara:100-${i + 1}`, `2026-01-0${i + 1}`));
+    const votos = votacoes.map((v) => voto(v.id, 'camara:001'));
+    const base = coleta({ parlamentares, votacoes, votos });
+
+    const rede = postgrestDeMentira(base);
+    const supabase = criarFonteDoSupabase(config, { fetch: rede.fetch, tamanhoDaPagina: 3 });
+
+    const listaP = await supabase.listarParlamentares();
+    expect(listaP).toHaveLength(7);
+
+    const pedidosP = rede.pedidos.filter((p) => p.tabela === 'parlamentar');
+    expect(pedidosP).toHaveLength(3);
+    expect(pedidosP[0]?.url.searchParams.get('order')).toBe('id.asc');
+    expect(pedidosP[0]?.url.searchParams.get('id')).toBeNull();
+    expect(pedidosP[1]?.url.searchParams.get('id')).toBe('gt.camara:003');
+    expect(pedidosP[2]?.url.searchParams.get('id')).toBe('gt.camara:006');
+
+    const { itens: votosP } = await supabase.votosDoParlamentar('camara:001', { limite: 10 });
+    expect(votosP).toHaveLength(5);
+
+    const pedidosVoto = rede.pedidos.filter((p) => p.tabela === 'voto');
+    expect(pedidosVoto).toHaveLength(2);
+    expect(pedidosVoto[0]?.url.searchParams.get('parlamentar_id')).toBe('eq.camara:001');
+    expect(pedidosVoto[0]?.url.searchParams.get('order')).toBe('votacao_id.asc');
+    expect(pedidosVoto[0]?.url.searchParams.get('votacao_id')).toBeNull();
+    expect(pedidosVoto[1]?.url.searchParams.get('votacao_id')).toBe('gt.camara:100-3');
+
+    for (const p of rede.pedidos) {
+      expect(p.url.searchParams.has('offset')).toBe(false);
+    }
+  });
+
+  it('lida com múltiplos exatos de tamanhoDaPagina sem duplicar linhas', async () => {
+    const parlamentares = Array.from({ length: 6 }, (_, i) => parlamentar(`camara:${String(i + 1).padStart(2, '0')}`, `Parlamentar ${i + 1}`));
+    const base = coleta({ parlamentares, votacoes: [], votos: [] });
+
+    const rede = postgrestDeMentira(base);
+    const supabase = criarFonteDoSupabase(config, { fetch: rede.fetch, tamanhoDaPagina: 3 });
+
+    const resultado = await supabase.listarParlamentares();
+    expect(resultado).toHaveLength(6);
+    expect(new Set(resultado.map((p) => p.id)).size).toBe(6);
+
+    const pedidosP = rede.pedidos.filter((p) => p.tabela === 'parlamentar');
+    expect(pedidosP).toHaveLength(3);
+    expect(pedidosP[0]?.url.searchParams.get('id')).toBeNull();
+    expect(pedidosP[1]?.url.searchParams.get('id')).toBe('gt.camara:03');
+    expect(pedidosP[2]?.url.searchParams.get('id')).toBe('gt.camara:06');
+  });
+
+  it('codifica caracteres especiais no cursor com encodeURIComponent', async () => {
+    const ids = ['camara:1&a=1', 'camara:2#b%20c', 'camara:3+d/e', 'camara:4:f-g'];
+    const parlamentares = ids.map((id, i) => parlamentar(id, `Especial ${i + 1}`));
+    const base = coleta({ parlamentares, votacoes: [], votos: [] });
+
+    const rede = postgrestDeMentira(base);
+    const supabase = criarFonteDoSupabase(config, { fetch: rede.fetch, tamanhoDaPagina: 2 });
+
+    const resultado = await supabase.listarParlamentares();
+    expect(resultado.map((p) => p.id).sort()).toEqual([...ids].sort());
+
+    const pedidosP = rede.pedidos.filter((p) => p.tabela === 'parlamentar');
+    expect(pedidosP).toHaveLength(3);
+    expect(pedidosP[1]?.url.searchParams.get('id')).toBe('gt.camara:2#b%20c');
+    expect(pedidosP[1]?.url.search).toContain(`id=gt.${encodeURIComponent('camara:2#b%20c')}`);
+  });
+
+  it('falha imediatamente quando o cursor está ausente, vazio ou não avança estritamente', async () => {
+    const linha = (id: unknown) => ({
+      id,
+      casa: 'camara',
+      id_casa: '1',
+      nome: 'Ana',
+      partido: 'PEX',
+      uf: 'MG',
+      referencia_data: '2026-10-28',
+    });
+
+    const comPaginas = (paginas: unknown[][]) => {
+      let indice = 0;
+      const fetchMock = (async (entrada: string | URL | Request) => {
+        const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+        if (tabela !== 'parlamentar') return new Response('[]', { status: 200 });
+        const corpo = paginas[indice++] ?? [];
+        return new Response(JSON.stringify(corpo), { status: 200 });
+      }) as typeof fetch;
+      return criarFonteDoSupabase(config, { fetch: fetchMock, tamanhoDaPagina: 2 });
+    };
+
+    // Cursor ausente
+    await expect(comPaginas([[linha('camara:1'), { casa: 'camara' }]]).listarParlamentares()).rejects.toThrow(
+      /não devolveu cursor válido em id/,
+    );
+
+    // Cursor vazio
+    await expect(comPaginas([[linha('camara:1'), linha('')]]).listarParlamentares()).rejects.toThrow(/não devolveu cursor válido em id/);
+
+    // Cursor repetido (não avança)
+    await expect(
+      comPaginas([
+        [linha('camara:1'), linha('camara:2')],
+        [linha('camara:2'), linha('camara:2')],
+      ]).listarParlamentares(),
+    ).rejects.toThrow(/não avançou o cursor em id/);
+
+    // Cursor regressivo (menor que o anterior)
+    await expect(
+      comPaginas([
+        [linha('camara:1'), linha('camara:3')],
+        [linha('camara:2'), linha('camara:2')],
+      ]).listarParlamentares(),
+    ).rejects.toThrow(/não avançou o cursor em id/);
+  });
+
+  it('regressão: postgrestDeMentira rejeita parâmetro offset inesperado', async () => {
+    const rede = postgrestDeMentira();
+    await expect(rede.fetch(`${URL_DO_PROJETO}/rest/v1/parlamentar?select=id&order=id.asc&limit=25&offset=0`)).rejects.toThrow(
+      /offset inesperado/,
+    );
+  });
 });
