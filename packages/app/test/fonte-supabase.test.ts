@@ -745,6 +745,66 @@ describe('regressão: buscarResumoVotacao lê apenas do catálogo em memória se
   });
 });
 
+describe('regressão: buscarVotacao não consulta /rest/v1/voto para votações não nominais', () => {
+  it('retorna imediatamente com zero requisições a /rest/v1/voto em votação simbólica e igual à fonte do arquivo', async () => {
+    const base = coleta({
+      parlamentares: [parlamentar('camara:1', 'Bruno'), parlamentar('camara:2', 'Ana')],
+      votacoes: [
+        votacao('camara:10-1', '2026-10-20', { nominal: false, placar: null }),
+        votacao('camara:10-2', '2026-10-21', { nominal: true }),
+      ],
+      votos: [voto('camara:10-2', 'camara:1'), voto('camara:10-2', 'camara:2')],
+    });
+
+    const rede = postgrestDeMentira(base);
+    const supabase = criarFonteDoSupabase(config, { fetch: rede.fetch });
+    const arquivo = criarFonteDaColeta(lerColeta(base, 'sintetica'), { tipo: 'exemplo' });
+
+    const detalhe = await supabase.buscarVotacao('camara', '10-1');
+    expect(detalhe).toEqual(await arquivo.buscarVotacao('camara', '10-1'));
+    expect(detalhe?.votos).toEqual([]);
+    expect(detalhe?.daMesmaProposicao).toHaveLength(2);
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(0);
+  });
+
+  it('continua consultando /rest/v1/voto e ordenando votos em votações nominais abertas e secretas com participação', async () => {
+    const base = coleta({
+      parlamentares: [
+        parlamentar('camara:1', 'Carlos'),
+        parlamentar('camara:2', 'Ana'),
+        parlamentar('senado:1', 'Bruno'),
+        parlamentar('senado:2', 'Ágata'),
+      ],
+      votacoes: [
+        votacao('camara:20-1', '2026-10-20', { nominal: true, secreta: false }),
+        votacao('senado:30-1', '2026-10-21', { nominal: true, secreta: true, placar: null }),
+      ],
+      votos: [
+        voto('camara:20-1', 'camara:1', { categoria: 'sim', valorOriginal: 'Sim' }),
+        voto('camara:20-1', 'camara:2', { categoria: 'nao', valorOriginal: 'Não' }),
+        voto('senado:30-1', 'senado:1', { categoria: 'secreto', valorOriginal: 'Votou' }),
+        voto('senado:30-1', 'senado:2', { categoria: 'secreto', valorOriginal: 'Votou' }),
+      ],
+    });
+
+    const rede = postgrestDeMentira(base);
+    const supabase = criarFonteDoSupabase(config, { fetch: rede.fetch });
+    const arquivo = criarFonteDaColeta(lerColeta(base, 'sintetica'), { tipo: 'exemplo' });
+
+    const aberta = await supabase.buscarVotacao('camara', '20-1');
+    expect(aberta).toEqual(await arquivo.buscarVotacao('camara', '20-1'));
+    expect(aberta?.votos.map((v) => v.parlamentar.nome)).toEqual(['Ana', 'Carlos']);
+
+    const secreta = await supabase.buscarVotacao('senado', '30-1');
+    expect(secreta).toEqual(await arquivo.buscarVotacao('senado', '30-1'));
+    expect(secreta?.votos.map((v) => v.parlamentar.nome)).toEqual(['Ágata', 'Bruno']);
+
+    const pedidosVoto = rede.pedidos.filter((p) => p.tabela === 'voto');
+    expect(pedidosVoto).toHaveLength(2);
+    expect(pedidosVoto.map((p) => p.url.searchParams.get('votacao_id'))).toEqual(['eq.camara:20-1', 'eq.senado:30-1']);
+  });
+});
+
 describe('paginação por cursor keyset em lerTabela', () => {
   it('pagina múltiplas páginas com order=<coluna>.asc e gt.<cursor> sem enviar offset', async () => {
     const parlamentares = Array.from({ length: 7 }, (_, i) => parlamentar(`camara:${String(i + 1).padStart(3, '0')}`, `Deputado ${i + 1}`));

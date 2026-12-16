@@ -306,6 +306,7 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       const { fonte, parlamentares } = await dados();
       const base = await fonte.buscarVotacao(casa, idCasa);
       if (!base) return null;
+      if (!base.votacao.nominal) return base;
       const votos: VotoComParlamentar[] = [];
       for (const voto of await votosDo('votacao_id', base.votacao.id)) {
         const parlamentar = parlamentares.get(voto.parlamentarId);
