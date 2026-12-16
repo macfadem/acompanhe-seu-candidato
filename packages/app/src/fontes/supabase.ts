@@ -144,6 +144,12 @@ export interface OpcoesDoSupabase {
   agora?: () => number;
   /** Quanto tempo parlamentares e votações ficam em memória. Padrão: 5 minutos. */
   validadeEmMs?: number;
+  /** Espera inicial antes de tentar atualizar de novo após uma falha em segundo plano. Padrão: 30 segundos. */
+  esperaAposFalhaEmMs?: number;
+  /** Teto da espera exponencial após falhas consecutivas em segundo plano. Padrão: `validadeEmMs` (ou 5 minutos). */
+  maxEsperaAposFalhaEmMs?: number;
+  /** Agendador opcional para manter a atualização em segundo plano viva (ex.: `after()` do Next.js). */
+  agendarEmSegundoPlano?: (tarefa: () => Promise<void>) => void;
   /** Linhas por requisição (o Supabase limita a 1000). */
   tamanhoDaPagina?: number;
   /** Limite máximo em bytes por página de resposta do PostgREST (padrão: 10 MiB). */
@@ -160,6 +166,9 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   const buscar = opcoes.fetch ?? fetch;
   const agora = opcoes.agora ?? Date.now;
   const validade = opcoes.validadeEmMs ?? 5 * 60_000;
+  const esperaAposFalha = opcoes.esperaAposFalhaEmMs ?? 30_000;
+  const maxEsperaAposFalha = opcoes.maxEsperaAposFalhaEmMs ?? Math.max(validade, esperaAposFalha);
+  const agendarEmSegundoPlano = opcoes.agendarEmSegundoPlano;
   const tamanho = opcoes.tamanhoDaPagina ?? 1000;
   const maxBytesPorPagina = opcoes.maxBytesPorPagina ?? MAX_BYTES_PADRAO;
   conferirLimite(maxBytesPorPagina);
@@ -171,8 +180,10 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
 
   async function lerTabela(tabela: Tabela, filtro: string, ordem: string): Promise<unknown[]> {
     const linhas: unknown[] = [];
+    let ultimo: string | undefined;
     for (let pagina = 0; pagina < LIMITE_DE_PAGINAS; pagina++) {
-      const caminho = `${config.url}/rest/v1/${tabela}?select=${COLUNAS[tabela]}${filtro}&order=${ordem}&limit=${tamanho}&offset=${pagina * tamanho}`;
+      const cursor = ultimo === undefined ? '' : `&${ordem}=gt.${encodeURIComponent(ultimo)}`;
+      const caminho = `${config.url}/rest/v1/${tabela}?select=${COLUNAS[tabela]}${filtro}&order=${ordem}.asc&limit=${tamanho}${cursor}`;
       const resposta = await buscar(caminho, { headers: cabecalhos, signal: AbortSignal.timeout(20_000) });
       if (!resposta.ok) {
         await resposta.body?.cancel().catch(() => {});
@@ -189,6 +200,16 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       if (!Array.isArray(corpo)) throw new Error(`Supabase: a tabela ${tabela} não devolveu uma lista`);
       linhas.push(...corpo);
       if (corpo.length < tamanho) return linhas;
+      const ultimaLinha = corpo[corpo.length - 1];
+      const proximo =
+        typeof ultimaLinha === 'object' && ultimaLinha !== null ? (ultimaLinha as Record<string, unknown>)[ordem] : undefined;
+      if (typeof proximo !== 'string' || proximo.length === 0) {
+        throw new Error(`Supabase: a tabela ${tabela} não devolveu cursor válido em ${ordem}`);
+      }
+      if (ultimo !== undefined && proximo <= ultimo) {
+        throw new Error(`Supabase: a tabela ${tabela} não avançou o cursor em ${ordem}`);
+      }
+      ultimo = proximo;
     }
     throw new Error(`Supabase: a tabela ${tabela} passou de ${LIMITE_DE_PAGINAS} páginas`);
   }
@@ -210,6 +231,8 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   }
   let guardado: { quando: number; dados: Carregado } | undefined;
   let carregando: Promise<Carregado> | undefined;
+  let falhasConsecutivas = 0;
+  let proximaTentativa = -Infinity;
 
   async function carregar(): Promise<Carregado> {
     const [brutosP, brutosV] = await Promise.all([lerTabela('parlamentar', '', 'id'), lerTabela('votacao', '', 'id')]);
@@ -225,20 +248,52 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
     };
   }
 
-  /** Dados em memória; se a atualização falhar e já havia dados, segue com os antigos. */
-  async function dados(): Promise<Carregado> {
-    if (guardado && agora() - guardado.quando < validade) return guardado.dados;
-    carregando ??= carregar().finally(() => {
-      carregando = undefined;
-    });
-    try {
-      const novos = await carregando;
-      guardado = { quando: agora(), dados: novos };
-      return novos;
-    } catch (erro) {
-      if (guardado) return guardado.dados;
-      throw erro;
+  function iniciarCarregamento(): Promise<Carregado> {
+    if (carregando) return carregando;
+    const promessa = carregar()
+      .then((novos) => {
+        guardado = { quando: agora(), dados: novos };
+        falhasConsecutivas = 0;
+        proximaTentativa = -Infinity;
+        return novos;
+      })
+      .finally(() => {
+        if (carregando === promessa) carregando = undefined;
+      });
+    carregando = promessa;
+    return promessa;
+  }
+
+  function atualizarEmSegundoPlano(): void {
+    const tarefa = iniciarCarregamento()
+      .then(() => undefined)
+      .catch(() => {
+        falhasConsecutivas += 1;
+        const atraso =
+          esperaAposFalha <= 0
+            ? 0
+            : Math.min(esperaAposFalha * 2 ** Math.min(falhasConsecutivas - 1, 30), maxEsperaAposFalha);
+        proximaTentativa = agora() + atraso;
+      });
+    if (agendarEmSegundoPlano) {
+      try {
+        agendarEmSegundoPlano(() => tarefa);
+      } catch {
+        // Fora de um escopo de requisição (ex.: testes ou scripts), a atualização segue em memória.
+      }
     }
+  }
+
+  /**
+   * Dados em memória: no início a frio bloqueia até carregar; depois da primeira carga, devolve os
+   * dados em cache sem bloquear e dispara no máximo uma atualização em segundo plano (com espera
+   * exponencial se o Supabase falhar).
+   */
+  async function dados(): Promise<Carregado> {
+    if (!guardado) return await iniciarCarregamento();
+    if (agora() - guardado.quando < validade) return guardado.dados;
+    if (!carregando && agora() >= proximaTentativa) atualizarEmSegundoPlano();
+    return guardado.dados;
   }
 
   async function votosDo(coluna: 'parlamentar_id' | 'votacao_id', id: string): Promise<Voto[]> {

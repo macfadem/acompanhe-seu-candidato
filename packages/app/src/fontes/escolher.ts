@@ -6,12 +6,21 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { after } from 'next/server';
 import { criarFonteDaColeta, lerColeta } from './coleta';
 import { coletaDeExemplo } from './exemplo';
 import type { FonteDeDados } from './modelo';
 import { configuracaoDoSupabase, criarFonteDoSupabase } from './supabase';
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
+
+function agendarComAfter(tarefa: () => Promise<void>): void {
+  try {
+    after(tarefa);
+  } catch {
+    // Fora do escopo de requisição do Next.js (ex.: testes ou scripts), a tarefa segue em memória.
+  }
+}
 
 /** Uma fonte por processo: o arquivo é lido e validado uma vez (reinicie o servidor ao trocá-lo). */
 let memoria: { chave: string; fonte: FonteDeDados } | undefined;
@@ -21,7 +30,11 @@ export function fonteDeDados(ambiente: Ambiente = process.env): FonteDeDados {
   const supabase = caminho ? null : configuracaoDoSupabase(ambiente);
   const chave = caminho ?? (supabase ? `supabase:${supabase.url}` : '(exemplo)');
   if (memoria?.chave === chave) return memoria.fonte;
-  const fonte = caminho ? fonteDoArquivo(caminho) : supabase ? criarFonteDoSupabase(supabase) : fonteDeExemplo();
+  const fonte = caminho
+    ? fonteDoArquivo(caminho)
+    : supabase
+      ? criarFonteDoSupabase(supabase, { agendarEmSegundoPlano: agendarComAfter })
+      : fonteDeExemplo();
   memoria = { chave, fonte };
   return fonte;
 }

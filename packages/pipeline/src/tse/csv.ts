@@ -11,50 +11,103 @@ export function decodificarLatin1(bytes: Uint8Array): string {
 
 /** Percorre as linhas do CSV (cada uma como lista de campos). Lança erro em aspas não fechadas. */
 export function* linhasCsv(texto: string, separador = ';'): Generator<string[]> {
-  let campo = '';
+  const tamanho = texto.length;
+  const codSeparador = separador.length === 1 ? separador.charCodeAt(0) : -1;
   let linha: string[] = [];
-  let entreAspas = false;
   let numeroLinha = 1;
-  let inicioCampo = true;
-  for (let i = 0; i < texto.length; i++) {
-    const c = texto[i]!;
-    if (entreAspas) {
-      if (c === '"') {
-        if (texto[i + 1] === '"') {
-          campo += '"';
-          i++;
-        } else {
-          entreAspas = false;
+  let proxNl = texto.indexOf('\n');
+  let i = 0;
+
+  while (i < tamanho) {
+    let campo: string;
+    if (texto.charCodeAt(i) === 34) {
+      let inicio = i + 1;
+      let fim = texto.indexOf('"', inicio);
+      if (fim === -1) {
+        while (proxNl !== -1) {
+          numeroLinha++;
+          proxNl = texto.indexOf('\n', proxNl + 1);
         }
-      } else {
-        if (c === '\n') numeroLinha++;
-        campo += c;
+        throw new Error(`CSV: aspas não fechadas a partir da linha ${numeroLinha}`);
       }
-      continue;
+      if (texto.charCodeAt(fim + 1) !== 34) {
+        while (proxNl !== -1 && proxNl < fim) {
+          numeroLinha++;
+          proxNl = texto.indexOf('\n', proxNl + 1);
+        }
+        campo = texto.slice(inicio, fim);
+        i = fim + 1;
+      } else {
+        campo = '';
+        while (true) {
+          while (proxNl !== -1 && proxNl < fim) {
+            numeroLinha++;
+            proxNl = texto.indexOf('\n', proxNl + 1);
+          }
+          if (texto.charCodeAt(fim + 1) === 34) {
+            campo += texto.slice(inicio, fim + 1);
+            inicio = fim + 2;
+            fim = texto.indexOf('"', inicio);
+            if (fim === -1) {
+              while (proxNl !== -1) {
+                numeroLinha++;
+                proxNl = texto.indexOf('\n', proxNl + 1);
+              }
+              throw new Error(`CSV: aspas não fechadas a partir da linha ${numeroLinha}`);
+            }
+          } else {
+            campo += texto.slice(inicio, fim);
+            i = fim + 1;
+            break;
+          }
+        }
+      }
+      // Caracteres literais após a aspa de fechamento (antes de separador ou quebra de linha).
+      if (i < tamanho) {
+        const prox = texto.charCodeAt(i);
+        if (prox !== codSeparador && prox !== 10 && prox !== 13) {
+          const restoInicio = i;
+          i++;
+          while (i < tamanho) {
+            const c = texto.charCodeAt(i);
+            if (c === codSeparador || c === 10 || c === 13) break;
+            i++;
+          }
+          campo += texto.slice(restoInicio, i);
+        }
+      }
+    } else {
+      const inicio = i;
+      while (i < tamanho) {
+        const c = texto.charCodeAt(i);
+        if (c === codSeparador || c === 10 || c === 13) break;
+        i++;
+      }
+      campo = texto.slice(inicio, i);
     }
-    if (c === '"' && inicioCampo) {
-      entreAspas = true;
-      inicioCampo = false;
-    } else if (c === separador) {
-      linha.push(campo);
-      campo = '';
-      inicioCampo = true;
-    } else if (c === '\n' || c === '\r') {
-      if (c === '\r' && texto[i + 1] === '\n') i++;
+
+    if (i < tamanho) {
+      const c = texto.charCodeAt(i);
+      if (c === codSeparador) {
+        linha.push(campo);
+        i++;
+        if (i === tamanho) {
+          linha.push('');
+          yield linha;
+          return;
+        }
+        continue;
+      }
+      if (c === 13 && texto.charCodeAt(i + 1) === 10) i += 2;
+      else i++;
+      if (proxNl !== -1 && proxNl < i) proxNl = texto.indexOf('\n', i);
       linha.push(campo);
       if (!(linha.length === 1 && linha[0] === '')) yield linha; // ignora linhas vazias
       linha = [];
-      campo = '';
-      inicioCampo = true;
       numeroLinha++;
-    } else {
-      campo += c;
-      inicioCampo = false;
+    } else if (campo !== '' || linha.length > 0) {
+      linha.push(campo);
+      yield linha;
     }
-  }
-  if (entreAspas) throw new Error(`CSV: aspas não fechadas a partir da linha ${numeroLinha}`);
-  if (campo !== '' || linha.length > 0) {
-    linha.push(campo);
-    yield linha;
   }
 }

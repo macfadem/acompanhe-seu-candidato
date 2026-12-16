@@ -224,11 +224,22 @@ export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
 
 /** Até 5 avisos detalhados por tipo; o resto vira uma linha de contagem. */
 function resumirAvisos(avisos: readonly AvisoTse[], maximo = 5): AvisoTse[] {
-  const porTipo = new Map<TipoAvisoTse, AvisoTse[]>();
-  for (const a of avisos) porTipo.set(a.tipo, [...(porTipo.get(a.tipo) ?? []), a]);
-  return [...porTipo].flatMap(([tipo, lista]) =>
-    lista.length <= maximo ? lista : [...lista.slice(0, maximo), { tipo, detalhe: `… e mais ${lista.length - maximo}` }],
-  );
+  const porTipo = new Map<TipoAvisoTse, { itens: AvisoTse[]; total: number }>();
+  for (const a of avisos) {
+    let grupo = porTipo.get(a.tipo);
+    if (!grupo) {
+      grupo = { itens: [], total: 0 };
+      porTipo.set(a.tipo, grupo);
+    }
+    grupo.total += 1;
+    if (grupo.itens.length < maximo) grupo.itens.push(a);
+  }
+  const resultado: AvisoTse[] = [];
+  for (const [tipo, { itens, total }] of porTipo) {
+    resultado.push(...itens);
+    if (total > maximo) resultado.push({ tipo, detalhe: `… e mais ${total - maximo}` });
+  }
+  return resultado;
 }
 
 // --- Resumo (só contagens; nenhum dado pessoal) ---
