@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import type { RegistroNaVotacao } from '@/fontes/modelo';
 import { caminhoDaVotacao, formatarData, formatarMes, tituloDaVotacao } from '@/apresentacao/formatos';
 import { agruparPorMes, grupoDoRegistro, ROTULO_GRUPO, type GrupoDoRegistro } from '@/apresentacao/registros';
@@ -22,9 +21,9 @@ export function GradeDeRegistros({ registros }: { registros: readonly RegistroNa
           <ul>
             {itens.map(({ votacao, voto }) => (
               <li key={votacao.id}>
-                <Link
+                {/* biome-ignore lint/a11y/useAnchorContent: o rótulo acessível é fornecido via aria-label */}
+                <a
                   href={caminhoDaVotacao(votacao)}
-                  prefetch={false}
                   className={`quadrado quadrado-${grupoDoRegistro(voto)}`}
                   aria-label={`${formatarData(votacao.data)}, ${tituloDaVotacao(votacao)}: ${voto ? ROTULO_VOTO[voto.categoria] : ROTULO_GRUPO.sem_registro}`}
                   title={`${formatarData(votacao.data)}: ${voto ? ROTULO_VOTO[voto.categoria] : ROTULO_GRUPO.sem_registro}`}
