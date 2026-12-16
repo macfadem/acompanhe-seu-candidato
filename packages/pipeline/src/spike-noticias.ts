@@ -8,6 +8,7 @@
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hojeEmBrasilia } from './datas.js';
 import { escreverResumoExecucao, noGithubActions, urlExecucao } from './github.js';
@@ -35,14 +36,48 @@ const AJUDA = `Uso: npm run spike:noticias -- --arquivo dados/votacoes_<de>_<ate
   --prazo MIN          para de consultar depois de MIN minutos (padrão: 0 = sem prazo)
   --artefato NOME      nome do artefato no GitHub Actions, citado no resumo (padrão: spike-noticias)`;
 
+export interface DependenciasSpikeCli {
+  criarCliente?: typeof criarCliente;
+  executarSpike?: typeof executarSpike;
+  hojeEmBrasilia?: typeof hojeEmBrasilia;
+  agora?: () => Date;
+  env?: NodeJS.ProcessEnv;
+  stdout?: (linha: string) => void;
+  escreverStdout?: (texto: string) => void;
+  warn?: (linha: string) => void;
+  definirCodigoSaida?: (codigo: number) => void;
+}
+
 function inteiro(valor: string, nome: string, minimo: number): number {
   const n = Number(valor);
   if (!Number.isInteger(n) || n < minimo) throw new Error(`--${nome} deve ser um inteiro ≥ ${minimo}`);
   return n;
 }
 
-async function main(): Promise<void> {
+export async function executarSpikeCli(
+  argv: readonly string[] = process.argv.slice(2),
+  deps: DependenciasSpikeCli = {},
+): Promise<void> {
+  const criarClienteHttp = deps.criarCliente ?? criarCliente;
+  const rodarSpike = deps.executarSpike ?? executarSpike;
+  const dataHoje = deps.hojeEmBrasilia ?? hojeEmBrasilia;
+  const agora = deps.agora ?? (() => new Date());
+  const env = deps.env ?? process.env;
+  const stdout = deps.stdout ?? ((linha: string) => console.log(linha));
+  const escreverStdout =
+    deps.escreverStdout ??
+    ((texto: string) => {
+      process.stdout.write(texto);
+    });
+  const warn = deps.warn ?? ((linha: string) => console.warn(linha));
+  const definirCodigoSaida =
+    deps.definirCodigoSaida ??
+    ((codigo: number) => {
+      process.exitCode = codigo;
+    });
+
   const { values } = parseArgs({
+    args: [...argv],
     options: {
       arquivo: { type: 'string' },
       semente: { type: 'string', default: '20261007' },
@@ -58,8 +93,8 @@ async function main(): Promise<void> {
     strict: true,
   });
   if (values.ajuda || !values.arquivo) {
-    console.log(AJUDA);
-    if (!values.arquivo && !values.ajuda) process.exitCode = 1;
+    stdout(AJUDA);
+    if (!values.arquivo && !values.ajuda) definirCodigoSaida(1);
     return;
   }
 
@@ -69,30 +104,30 @@ async function main(): Promise<void> {
     senadores: inteiro(values.senadores, 'senadores', 0),
     votacoes: inteiro(values.votacoes, 'votacoes', 0),
     intervaloMs: inteiro(values.intervalo, 'intervalo', 5) * 1000,
-    hoje: hojeEmBrasilia(),
+    hoje: dataHoje(),
   };
   const coleta = validar(ArquivoColeta, JSON.parse(await readFile(values.arquivo, 'utf8')), values.arquivo);
   const alvos = montarAlvos(coleta, opcoes);
   if (alvos.length === 0) throw new Error('Nenhum alvo: o arquivo não tem parlamentares nem votações recentes.');
   if (!alvos.some((a) => a.tipo === 'votacao')) {
-    console.warn('Aviso: nenhuma votação dos últimos 85 dias no arquivo; rode a coleta de um período recente.');
+    warn('Aviso: nenhuma votação dos últimos 85 dias no arquivo; rode a coleta de um período recente.');
   }
 
   const minutos = Math.ceil((alvos.length * opcoes.intervaloMs) / 60_000);
-  console.log(`Consultando a GDELT para ${alvos.length} alvos (~${minutos} min)…`);
-  const actions = noGithubActions();
+  stdout(`Consultando a GDELT para ${alvos.length} alvos (~${minutos} min)…`);
+  const actions = noGithubActions(env);
   // Limites curtos por consulta: uma GDELT lenta não pode consumir o prazo inteiro.
-  const cliente = criarCliente({ tentativas: 4, esperaBaseMs: 10_000, esperaMaxMs: 30_000, timeoutMs: 20_000 });
+  const cliente = criarClienteHttp({ tentativas: 4, esperaBaseMs: 10_000, esperaMaxMs: 30_000, timeoutMs: 20_000 });
   const prazoMs = inteiro(values.prazo, 'prazo', 0) * 60_000;
-  const resultados = await executarSpike(alvos, cliente, {
+  const resultados = await rodarSpike(alvos, cliente, {
     intervaloMs: opcoes.intervaloMs,
     prazoMs: prazoMs || undefined,
     // No log do Actions, "\r" não reescreve a linha: imprime de 5 em 5.
     aoProgredir: actions
-      ? (i) => (i % 5 === 0 || i === alvos.length - 1) && console.log(`${i + 1}/${alvos.length}`)
-      : (i) => process.stdout.write(`\r${i + 1}/${alvos.length}`),
+      ? (i) => (i % 5 === 0 || i === alvos.length - 1) && stdout(`${i + 1}/${alvos.length}`)
+      : (i) => escreverStdout(`\r${i + 1}/${alvos.length}`),
   });
-  if (!actions) process.stdout.write('\n');
+  if (!actions) escreverStdout('\n');
 
   await mkdir(values.saida, { recursive: true });
   const base = path.join(values.saida, `spike-noticias_${opcoes.hoje}`);
@@ -100,18 +135,21 @@ async function main(): Promise<void> {
   const resumo = paraResumo(resultados, {
     arquivo: path.basename(values.arquivo),
     semente: opcoes.semente,
-    geradoEm: new Date().toISOString(),
+    geradoEm: agora().toISOString(),
   });
   await writeFile(`${base}.md`, resumo, 'utf8');
-  console.log(`Gravado: ${base}.csv (para revisar) e ${base}.md (resumo)`);
+  stdout(`Gravado: ${base}.csv (para revisar) e ${base}.md (resumo)`);
 
   if (actions) {
-    await escreverResumoExecucao(`${resumo}\n${instrucoesDownload(urlExecucao(), values.artefato)}`);
-    for (const comando of anotacoesSpike(resultados)) console.log(comando);
+    await escreverResumoExecucao(`${resumo}\n${instrucoesDownload(urlExecucao(env), values.artefato)}`, env);
+    for (const comando of anotacoesSpike(resultados)) stdout(comando);
   }
 }
 
-main().catch((erro: unknown) => {
-  console.error(erro instanceof Error ? erro.message : erro);
-  process.exitCode = 1;
-});
+// Só roda como programa (os testes importam as funções acima).
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  executarSpikeCli().catch((erro: unknown) => {
+    console.error(erro instanceof Error ? erro.message : erro);
+    process.exitCode = 1;
+  });
+}

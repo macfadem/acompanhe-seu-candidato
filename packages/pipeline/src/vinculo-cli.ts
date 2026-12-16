@@ -11,13 +11,13 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { z } from 'zod';
 import { ORIGEM_CAMARA } from './camara.js';
 import { legislaturaAtual, legislaturasPadrao } from './ciclo.js';
 import { conectar, explicarErroConexao, lerConfigConexao } from './conexao.js';
 import { anotacao, escreverResumoExecucao, noGithubActions } from './github.js';
 import { criarCliente } from './http.js';
 import { ORIGEM_SENADO } from './senado.js';
+import { ArquivoCandidatos } from './tse/candidatos.js';
 import { validar } from './validar.js';
 import { ArquivoManuais, casar, type VinculoManual } from './vinculo/casar.js';
 import { gravarVinculos } from './vinculo/gravar-vinculos.js';
@@ -86,28 +86,40 @@ export function formatarFaixaLegislaturas(legislaturas: readonly number[]): stri
   return `legislaturas ${ordenadas.join(', ')}`;
 }
 
-const ArquivoCandidatos = z.object({
-  ano: z.number().int(),
-  candidatos: z.array(
-    z.object({
-      sqCandidato: z.string().regex(/^\d+$/),
-      ano: z.number().int(),
-      cargo: z.enum(['deputado_federal', 'senador']),
-      uf: z.string().regex(/^[A-Z]{2}$/),
-      numero: z.number().int(),
-      nomeUrna: z.string().min(1),
-      nomeCivil: z.string().min(1),
-      partido: z.string().min(1),
-      federacao: z.string().nullable(),
-      cdSituacaoTotalizacao: z.number().int().nullable(),
-      situacaoTotalizacao: z.string().nullable(),
-      geradoEmTse: z.string(),
-    }),
-  ),
-});
+export interface DependenciasVinculoCli {
+  criarCliente?: typeof criarCliente;
+  listaCamara?: typeof listaCamara;
+  listaSenado?: typeof listaSenado;
+  conectar?: typeof conectar;
+  lerConfigConexao?: typeof lerConfigConexao;
+  gravarVinculos?: typeof gravarVinculos;
+  agora?: () => Date;
+  env?: NodeJS.ProcessEnv;
+  stdout?: (linha: string) => void;
+  definirCodigoSaida?: (codigo: number) => void;
+}
 
-async function main(): Promise<void> {
+export async function executarVinculoCli(
+  argv: readonly string[] = process.argv.slice(2),
+  deps: DependenciasVinculoCli = {},
+): Promise<void> {
+  const criarClienteHttp = deps.criarCliente ?? criarCliente;
+  const buscarCamara = deps.listaCamara ?? listaCamara;
+  const buscarSenado = deps.listaSenado ?? listaSenado;
+  const conectarBanco = deps.conectar ?? conectar;
+  const lerConfig = deps.lerConfigConexao ?? lerConfigConexao;
+  const gravarNoBanco = deps.gravarVinculos ?? gravarVinculos;
+  const agora = deps.agora ?? (() => new Date());
+  const env = deps.env ?? process.env;
+  const stdout = deps.stdout ?? ((linha: string) => console.log(linha));
+  const definirCodigoSaida =
+    deps.definirCodigoSaida ??
+    ((codigo: number) => {
+      process.exitCode = codigo;
+    });
+
   const { values } = parseArgs({
+    args: [...argv],
     options: {
       candidatos: { type: 'string' },
       manuais: { type: 'string', default: MANUAIS_PADRAO },
@@ -120,8 +132,8 @@ async function main(): Promise<void> {
     strict: true,
   });
   if (values.ajuda || !values.candidatos) {
-    console.log(AJUDA);
-    if (!values.ajuda) process.exitCode = 1;
+    stdout(AJUDA);
+    if (!values.ajuda) definirCodigoSaida(1);
     return;
   }
 
@@ -132,20 +144,20 @@ async function main(): Promise<void> {
     legislaturas: values.legislaturas,
   });
 
-  const cliente = criarCliente({
+  const cliente = criarClienteHttp({
     tentativas: 5,
     origensPermitidas: [ORIGEM_CAMARA, ORIGEM_SENADO],
     maxBytes: 20 * 1024 * 1024,
   });
-  console.log(`Baixando as listas da Câmara (${formatarFaixaLegislaturas(legislaturas)}) e do Senado…`);
+  stdout(`Baixando as listas da Câmara (${formatarFaixaLegislaturas(legislaturas)}) e do Senado…`);
   const [camara, senado] = await Promise.all([
-    listaCamara(cliente, { atual, legislaturas }),
-    listaSenado(cliente),
+    buscarCamara(cliente, { atual, legislaturas }),
+    buscarSenado(cliente),
   ]);
   const lista = [...camara, ...senado];
   const resultado = casar(candidatos, lista, manuais);
   const porCargo = contarPorCargo(candidatos, resultado);
-  console.log(
+  stdout(
     `${resultado.vinculos.length} vínculos; eleitos com id na casa do cargo: ` +
       `${porCargo.deputado_federal.naCasaDoCargo}/${porCargo.deputado_federal.eleitos} deputados, ` +
       `${porCargo.senador.naCasaDoCargo}/${porCargo.senador.eleitos} senadores; sugestões: ${resultado.sugestoes.length}`,
@@ -154,7 +166,7 @@ async function main(): Promise<void> {
   await mkdir(values.saida, { recursive: true });
   const arquivo = path.join(values.saida, `vinculos_tse_${ano}.json`);
   const conteudo = {
-    geradoEm: new Date().toISOString(),
+    geradoEm: agora().toISOString(),
     fontes: fontesVinculo(ano),
     ano,
     listas: { camara: lista.filter((p) => p.casa === 'camara').length, senado: lista.filter((p) => p.casa === 'senado').length },
@@ -162,40 +174,40 @@ async function main(): Promise<void> {
     eleitosSemVinculo: eleitosSemVinculo(candidatos, resultado),
   };
   await writeFile(arquivo, `${JSON.stringify(conteudo, null, 2)}\n`, 'utf8');
-  console.log(`Gravado em ${arquivo}`);
+  stdout(`Gravado em ${arquivo}`);
 
   let resumoBanco = '';
   if (values.gravar) {
-    const db = await conectar(lerConfigConexao());
+    const db = await conectarBanco(lerConfig());
     try {
-      const r = await gravarVinculos(db, ano, resultado.vinculos);
+      const r = await gravarNoBanco(db, ano, resultado.vinculos);
       resumoBanco = `Banco: ${r.depois} vínculos gravados (antes: ${r.antes}).`;
-      console.log(resumoBanco);
+      stdout(resumoBanco);
     } finally {
       await db.fechar();
     }
   }
 
-  if (noGithubActions()) {
-    await escreverResumoExecucao(`${resumoVinculos(candidatos, resultado, 40, ano)}${resumoBanco ? `\n${resumoBanco}\n` : ''}`);
+  if (noGithubActions(env)) {
+    await escreverResumoExecucao(`${resumoVinculos(candidatos, resultado, 40, ano)}${resumoBanco ? `\n${resumoBanco}\n` : ''}`, env);
     const linhas = (['deputado_federal', 'senador'] as const).map((cargo) => {
       const t = porCargo[cargo];
       return `${cargo === 'senador' ? 'Senador' : 'Deputado federal'}: ${t.eleitos} eleitos — ${t.naCasaDoCargo} com id na casa, ${t.soNaOutraCasa} só na outra casa, ${t.semVinculo} sem id, ${t.comSugestao} com sugestão`;
     });
-    console.log(anotacao('notice', linhas.join('\n'), 'Vínculo TSE ↔ Câmara/Senado'));
+    stdout(anotacao('notice', linhas.join('\n'), 'Vínculo TSE ↔ Câmara/Senado'));
     if (resultado.sugestoes.length > 0) {
       const texto = resultado.sugestoes
         .slice(0, 25)
         .map((s) => `${s.candidato} → ${s.parlamentar} [${s.motivo}; SQ ${s.sqCandidato}]`)
         .join('\n');
-      console.log(anotacao('warning', texto, `Vínculo — sugestões para revisar (${resultado.sugestoes.length})`));
+      stdout(anotacao('warning', texto, `Vínculo — sugestões para revisar (${resultado.sugestoes.length})`));
     }
   }
 }
 
 const executadoDiretamente = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (executadoDiretamente) {
-  main().catch((erro: unknown) => {
+  executarVinculoCli().catch((erro: unknown) => {
     console.error(explicarErroConexao(erro));
     process.exitCode = 1;
   });

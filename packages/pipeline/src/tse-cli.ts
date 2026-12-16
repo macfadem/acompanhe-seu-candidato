@@ -15,9 +15,18 @@ import { parseArgs } from 'node:util';
 import { eleicaoAtual, regrasEleicao, validarAnoEleicao } from './ciclo.js';
 import { conectar, explicarErroConexao, lerConfigConexao } from './conexao.js';
 import { anotacao, escreverResumoExecucao, noGithubActions } from './github.js';
-import { type CargoTse, contarEleitos, contarPorSituacao, fonteTse, lerCandidatos, resumoCandidatos } from './tse/candidatos.js';
+import {
+  ArquivoCandidatos,
+  type CargoTse,
+  contarEleitos,
+  contarPorSituacao,
+  fonteTse,
+  lerCandidatos,
+  resumoCandidatos,
+} from './tse/candidatos.js';
 import { decodificarLatin1 } from './tse/csv.js';
 import { gravarCandidatos } from './tse/gravar-candidatos.js';
+import { validar } from './validar.js';
 
 const AJUDA = `Uso: npm run candidatos -- --arquivo consulta_cand_<ano>_BRASIL.csv [opções]
 
@@ -25,6 +34,18 @@ const AJUDA = `Uso: npm run candidatos -- --arquivo consulta_cand_<ano>_BRASIL.c
   --ano N             ano da eleição federal (padrão: ciclo atual)
   --saida PASTA       onde gravar o JSON normalizado (padrão: dados)
   --gravar            grava no banco (SUPABASE_DB_URL e SUPABASE_DB_CA no ambiente)`;
+
+export interface DependenciasTseCli {
+  conectar?: typeof conectar;
+  lerConfigConexao?: typeof lerConfigConexao;
+  gravarCandidatos?: typeof gravarCandidatos;
+  eleicaoAtual?: typeof eleicaoAtual;
+  agora?: () => Date;
+  env?: NodeJS.ProcessEnv;
+  stdout?: (linha: string) => void;
+  warn?: (linha: string) => void;
+  definirCodigoSaida?: (codigo: number) => void;
+}
 
 /** Confere a contagem de eleitos contra as vagas esperadas do ciclo (513 deputados; 54 ou 27 senadores). */
 export function conferirEleitos(ano: number, eleitos: Record<CargoTse, number>): string | null {
@@ -47,8 +68,26 @@ export function tituloAnotacaoSituacao(ano: number, cargo: CargoTse): string {
   return `TSE ${ano} — ${cargo === 'senador' ? 'senador' : 'deputado federal'} por situação`;
 }
 
-async function main(): Promise<void> {
+export async function executarTseCli(
+  argv: readonly string[] = process.argv.slice(2),
+  deps: DependenciasTseCli = {},
+): Promise<void> {
+  const conectarBanco = deps.conectar ?? conectar;
+  const lerConfig = deps.lerConfigConexao ?? lerConfigConexao;
+  const gravarNoBanco = deps.gravarCandidatos ?? gravarCandidatos;
+  const cicloAtual = deps.eleicaoAtual ?? eleicaoAtual;
+  const agora = deps.agora ?? (() => new Date());
+  const env = deps.env ?? process.env;
+  const stdout = deps.stdout ?? ((linha: string) => console.log(linha));
+  const warn = deps.warn ?? ((linha: string) => console.warn(linha));
+  const definirCodigoSaida =
+    deps.definirCodigoSaida ??
+    ((codigo: number) => {
+      process.exitCode = codigo;
+    });
+
   const { values } = parseArgs({
+    args: [...argv],
     options: {
       arquivo: { type: 'string' },
       ano: { type: 'string' },
@@ -59,58 +98,59 @@ async function main(): Promise<void> {
     strict: true,
   });
   if (values.ajuda || !values.arquivo) {
-    console.log(AJUDA);
-    if (!values.ajuda) process.exitCode = 1;
+    stdout(AJUDA);
+    if (!values.ajuda) definirCodigoSaida(1);
     return;
   }
-  const ano = values.ano !== undefined ? validarAnoEleicao(Number(values.ano)) : eleicaoAtual();
+  const ano = values.ano !== undefined ? validarAnoEleicao(Number(values.ano)) : cicloAtual();
 
   const leitura = lerCandidatos(decodificarLatin1(await readFile(values.arquivo)), ano);
   const eleitos = contarEleitos(leitura.candidatos);
-  console.log(
+  stdout(
     `${leitura.candidatos.length} candidaturas (deputado federal e senador) de ${leitura.linhas} linhas; ` +
       `eleitos: ${eleitos.deputado_federal} deputados federais, ${eleitos.senador} senadores; avisos: ${leitura.avisos.length}`,
   );
 
   await mkdir(values.saida, { recursive: true });
   const arquivoSaida = path.join(values.saida, `candidatos_tse_${ano}.json`);
-  const conteudo = { geradoEm: new Date().toISOString(), fonte: fonteTse(ano), ...leitura };
+  const conteudo = { geradoEm: agora().toISOString(), fonte: fonteTse(ano), ...leitura };
+  validar(ArquivoCandidatos, conteudo, arquivoSaida);
   await writeFile(arquivoSaida, `${JSON.stringify(conteudo, null, 2)}\n`, 'utf8');
-  console.log(`Gravado em ${arquivoSaida}`);
+  stdout(`Gravado em ${arquivoSaida}`);
 
   const conferencia = conferirEleitos(ano, eleitos);
-  if (conferencia) console.warn(conferencia);
+  if (conferencia) warn(conferencia);
 
   let resumoBanco = '';
   if (values.gravar) {
-    const db = await conectar(lerConfigConexao());
+    const db = await conectarBanco(lerConfig());
     try {
-      const r = await gravarCandidatos(db, leitura.candidatos);
+      const r = await gravarNoBanco(db, leitura.candidatos);
       resumoBanco = `Banco: ${r.novos} novos, ${r.atualizados} atualizados, ${r.mantidos} mantidos (o banco já tinha arquivo mais novo).`;
-      console.log(resumoBanco);
+      stdout(resumoBanco);
     } finally {
       await db.fechar();
     }
   }
 
-  if (noGithubActions()) {
-    await escreverResumoExecucao(`${resumoCandidatos(leitura, ano)}${resumoBanco ? `\n${resumoBanco}\n` : ''}`);
+  if (noGithubActions(env)) {
+    await escreverResumoExecucao(`${resumoCandidatos(leitura, ano)}${resumoBanco ? `\n${resumoBanco}\n` : ''}`, env);
     for (const cargo of ['deputado_federal', 'senador'] as const) {
       const texto = contarPorSituacao(leitura.candidatos, cargo)
         .map(([situacao, n]) => `${situacao}: ${n}`)
         .join('\n');
-      console.log(anotacao('notice', texto, tituloAnotacaoSituacao(ano, cargo)));
+      stdout(anotacao('notice', texto, tituloAnotacaoSituacao(ano, cargo)));
     }
     if (leitura.avisos.length > 0) {
-      console.log(anotacao('warning', leitura.avisos.map((a) => `${a.tipo}: ${a.detalhe}`).join('\n'), 'Candidatos TSE — avisos'));
+      stdout(anotacao('warning', leitura.avisos.map((a) => `${a.tipo}: ${a.detalhe}`).join('\n'), 'Candidatos TSE — avisos'));
     }
-    if (conferencia) console.log(anotacao('warning', conferencia, 'Candidatos TSE — conferência'));
+    if (conferencia) stdout(anotacao('warning', conferencia, 'Candidatos TSE — conferência'));
   }
 }
 
 const executadoDiretamente = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (executadoDiretamente) {
-  main().catch((erro: unknown) => {
+  executarTseCli().catch((erro: unknown) => {
     console.error(explicarErroConexao(erro));
     process.exitCode = 1;
   });
