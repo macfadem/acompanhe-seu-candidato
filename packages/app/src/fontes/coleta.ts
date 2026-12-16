@@ -217,8 +217,7 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
       const fim = deslocamento + limite;
       const itens: Votacao[] = [];
       let total = 0;
-      for (let i = 0; i < candidatas.length; i++) {
-        const votacao = candidatas[i]!;
+      for (const votacao of candidatas) {
         if (tipos && !tipos.includes(tipoDe(votacao))) continue;
         if (tema) {
           const temas = temasDe(votacao);
@@ -227,8 +226,8 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
         if (termos) {
           const textoDeBusca = textoDeBuscaDe(votacao);
           let casou = true;
-          for (let j = 0; j < termos.length; j++) {
-            if (!textoDeBusca.includes(termos[j]!)) {
+          for (const termo of termos) {
+            if (!textoDeBusca.includes(termo)) {
               casou = false;
               break;
             }

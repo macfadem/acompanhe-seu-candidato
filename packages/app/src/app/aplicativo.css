@@ -324,20 +324,20 @@ cite {
   text-decoration: none;
 }
 
-.ufs a:hover {
-  background: var(--carimbo-fundo);
-}
-
-.ufs a:hover strong {
-  color: var(--carimbo);
-}
-
 .ufs strong {
   font-size: 1.9rem;
   font-stretch: var(--larga);
   font-weight: 800;
   line-height: 1;
   letter-spacing: -0.01em;
+}
+
+.ufs a:hover {
+  background: var(--carimbo-fundo);
+}
+
+.ufs a:hover strong {
+  color: var(--carimbo);
 }
 
 .uf-nome {
@@ -1037,9 +1037,9 @@ a.quadrado:hover {
   background: var(--papel);
 }
 
-.linha-do-tempo-atual::before {
-  background: var(--carimbo) !important;
-  border-color: var(--carimbo) !important;
+.linha-do-tempo li.linha-do-tempo-atual::before {
+  background: var(--carimbo);
+  border-color: var(--carimbo);
 }
 
 .linha-do-tempo a,

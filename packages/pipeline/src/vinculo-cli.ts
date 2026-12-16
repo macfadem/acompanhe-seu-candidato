@@ -81,7 +81,11 @@ export function formatarFaixaLegislaturas(legislaturas: readonly number[]): stri
   const ordenadas = [...new Set(legislaturas)].sort((a, b) => a - b);
   if (ordenadas.length === 0) return 'sem legislaturas';
   if (ordenadas.length === 1) return `legislatura ${ordenadas[0]}`;
-  const contigua = ordenadas.every((n, i) => i === 0 || n === ordenadas[i - 1]! + 1);
+  const contigua = ordenadas.every((n, i) => {
+    if (i === 0) return true;
+    const anterior = ordenadas[i - 1];
+    return anterior !== undefined && n === anterior + 1;
+  });
   if (contigua) return `legislaturas ${ordenadas[0]} a ${ordenadas[ordenadas.length - 1]}`;
   return `legislaturas ${ordenadas.join(', ')}`;
 }

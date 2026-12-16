@@ -62,10 +62,10 @@ export function votosRecentesDosRegistros(registros: readonly RegistroNaVotacao[
   const itens: VotoNaVotacao[] = [];
   let total = 0;
   for (let i = registros.length - 1; i >= 0; i--) {
-    const { votacao, voto } = registros[i]!;
-    if (voto === null) continue;
+    const registro = registros[i];
+    if (!registro || registro.voto === null) continue;
     total += 1;
-    if (itens.length < limite) itens.push({ votacao, voto });
+    if (itens.length < limite) itens.push({ votacao: registro.votacao, voto: registro.voto });
   }
   return { itens, total };
 }

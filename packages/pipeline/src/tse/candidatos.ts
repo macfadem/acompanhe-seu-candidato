@@ -143,7 +143,7 @@ export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
       avisar('linha_invalida', `linha ${numeroLinha}: ${campos.length} campos (o cabeçalho tem ${cabecalho.length})`);
       continue;
     }
-    const v = (c: Coluna) => campos[indice[c]]!.trim();
+    const v = (c: Coluna) => (campos[indice[c]] ?? '').trim();
 
     const definicao = CARGOS[v('CD_CARGO')];
     if (!definicao || Number(v('ANO_ELEICAO')) !== ano) {
@@ -175,7 +175,7 @@ export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
       !nulo(nomeCivil) && 'NM_CANDIDATO',
       !nulo(partido) && 'SG_PARTIDO',
     ].filter(Boolean);
-    if (problemas.length > 0) {
+    if (problemas.length > 0 || !geradoEmTse) {
       avisar('linha_invalida', `linha ${numeroLinha} (SQ ${sq || '?'}): campo(s) inválido(s): ${problemas.join(', ')}`);
       continue;
     }
@@ -208,7 +208,7 @@ export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
       federacao: nulo(v('SG_FEDERACAO')),
       cdSituacaoTotalizacao: cdSituacao,
       situacaoTotalizacao: situacao,
-      geradoEmTse: geradoEmTse!,
+      geradoEmTse,
     };
     const anterior = porSq.get(sq);
     if (anterior) {

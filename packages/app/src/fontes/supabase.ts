@@ -36,9 +36,10 @@ const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 /** O papel que um JWT legado declara (`anon`, `service_role`…); null se não for um JWT legível. */
 function papelDoJwt(chave: string): string | null {
   const partes = chave.split('.');
-  if (partes.length !== 3) return null;
+  const payload = partes[1];
+  if (partes.length !== 3 || payload === undefined) return null;
   try {
-    const carga = JSON.parse(Buffer.from(partes[1]!, 'base64url').toString('utf8')) as { role?: unknown };
+    const carga = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { role?: unknown };
     return typeof carga.role === 'string' ? carga.role : null;
   } catch {
     return null;
