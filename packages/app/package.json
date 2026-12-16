@@ -9,11 +9,20 @@
     "node": ">=22.12"
   },
   "scripts": {
+    "build:deps": "npm run build -w @acompanhe/pipeline",
+    "predev": "npm run build:deps",
     "dev": "next dev",
+    "dev:only": "next dev",
+    "prebuild": "npm run build:deps",
     "build": "next build",
+    "build:only": "next build",
     "start": "next start",
+    "pretypecheck": "npm run build:deps",
     "typecheck": "next typegen && tsc --noEmit -p .",
+    "typecheck:only": "next typegen && tsc --noEmit -p .",
+    "pretest": "npm run build:deps",
     "test": "vitest run",
+    "test:only": "vitest run",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {

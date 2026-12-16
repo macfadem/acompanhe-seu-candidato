@@ -14,16 +14,18 @@
   "scripts": {
     "build:pacotes": "npm run build -w @acompanhe/pipeline -w @acompanhe/colinha",
     "lint": "biome lint .",
-    "typecheck": "npm run build:pacotes && npm run typecheck --workspaces --if-present",
-    "test": "npm run build:pacotes && npm test --workspaces --if-present",
+    "typecheck:only": "npm run typecheck -w @acompanhe/pipeline -w @acompanhe/colinha && npm run typecheck:only -w @acompanhe/app",
+    "typecheck": "npm run build:pacotes && npm run typecheck:only",
+    "test:only": "npm test -w @acompanhe/pipeline -w @acompanhe/colinha && npm run test:only -w @acompanhe/app",
+    "test": "npm run build:pacotes && npm run test:only",
     "votacoes": "npm run votacoes -w @acompanhe/pipeline --",
     "spike:noticias": "npm run spike:noticias -w @acompanhe/pipeline --",
     "migrar": "npm run migrar -w @acompanhe/pipeline --",
     "gravar": "npm run gravar -w @acompanhe/pipeline --",
     "candidatos": "npm run candidatos -w @acompanhe/pipeline --",
     "vincular": "npm run vincular -w @acompanhe/pipeline --",
-    "site": "npm run build:pacotes && npm run dev -w @acompanhe/app",
-    "site:build": "npm run build:pacotes && npm run build -w @acompanhe/app",
+    "site": "npm run build:pacotes && npm run dev:only -w @acompanhe/app",
+    "site:build": "npm run build:pacotes && npm run build:only -w @acompanhe/app",
     "site:smoke": "npm run smoke -w @acompanhe/app"
   },
   "devDependencies": {
