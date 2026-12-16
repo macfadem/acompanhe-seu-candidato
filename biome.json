@@ -6,7 +6,7 @@
 		"useIgnoreFile": true
 	},
 	"files": {
-		"includes": ["packages/**", "!packages/app/.next/**", "!packages/*/dist/**", "!**/*.svg"]
+		"includes": ["packages/**", "!packages/app/.next", "!packages/*/dist", "!**/*.svg"]
 	},
 	"linter": {
 		"enabled": true,
@@ -17,5 +17,27 @@
 				"useSemanticElements": "off"
 			}
 		}
-	}
+	},
+	"overrides": [
+		{
+			"includes": ["packages/*/test/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noNonNullAssertion": "off"
+					}
+				}
+			}
+		},
+		{
+			"includes": ["packages/app/src/app/aplicativo.css"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noDescendingSpecificity": "off"
+					}
+				}
+			}
+		}
+	]
 }

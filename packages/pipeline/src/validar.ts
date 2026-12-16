@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import type { z } from 'zod';
 
 /** A API respondeu num formato diferente do esperado. */
 export class ErroFormato extends Error {
