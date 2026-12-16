@@ -1,10 +1,12 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { normalizarVotacaoCamara } from '../src/camara.js';
-import { gravarColeta } from '../src/gravar.js';
+import { type ConexaoSql, gravarColeta } from '../src/gravar.js';
 import { normalizarRespostaSenado, RespostaVotacoesSenado } from '../src/senado.js';
 import type { Coleta } from '../src/tipos.js';
+import { gravarCandidatos } from '../src/tse/gravar-candidatos.js';
 import { validar } from '../src/validar.js';
+import { gravarVinculos } from '../src/vinculo/gravar-vinculos.js';
 import { fixture } from './apoio.js';
 import { bancoEmMemoria, contar } from './banco-apoio.js';
 
@@ -120,5 +122,118 @@ describe('gravarColeta (Postgres em memória com as migrações)', () => {
     alanNovo.referenciaData = '2026-07-01';
     await gravarColeta(db, nova);
     expect(await contar(db, 'parlamentar', `id = 'senado:5672' and partido = 'PARTIDO_NOVO'`)).toBe(1);
+  });
+
+  it('usa unnest tipado com 1 parâmetro por coluna e envia mais de 1.000 linhas em um único lote', async () => {
+    await db.exec('truncate public.vinculo_parlamentar, public.candidato_tse cascade');
+    const consultas: Array<{ sql: string; params: unknown[] | undefined }> = [];
+    const espiao: ConexaoSql = {
+      async query(sql, params) {
+        consultas.push({ sql, params });
+        return db.query(sql, params);
+      },
+    };
+
+    const parlamentares = Array.from({ length: 100 }, (_, i) => ({
+      id: `camara:${i + 1}`,
+      casa: 'camara' as const,
+      idCasa: String(i + 1),
+      nome: i === 0 ? 'Nome, com "aspas", \\barra\\, {chaves} e NULL' : `Parlamentar ${i + 1}`,
+      partido: i % 2 === 0 ? 'PXA' : null,
+      uf: i % 2 === 0 ? 'SP' : null,
+      referenciaData: '2026-06-16',
+    }));
+    const votacoes = Array.from({ length: 25 }, (_, i) => ({
+      id: `camara:v${i + 1}`,
+      casa: 'camara' as const,
+      idCasa: `v${i + 1}`,
+      data: '2026-06-16',
+      dataHora: null,
+      orgao: 'PLEN',
+      descricao: `Votação ${i + 1}`,
+      resultado: 'aprovada' as const,
+      secreta: false,
+      nominal: true,
+      proposicao: null,
+      placar: { sim: 100, nao: 0, abstencao: 0 },
+      urlFonte: 'https://example.invalid/fonte',
+      urlApi: 'https://example.invalid/api',
+    }));
+    const votos = votacoes.flatMap((v) =>
+      parlamentares.map((p) => ({
+        votacaoId: v.id,
+        parlamentarId: p.id,
+        categoria: 'sim' as const,
+        valorOriginal: 'Sim',
+        motivo: null,
+        partido: p.partido,
+        uf: p.uf,
+      })),
+    );
+
+    const resultado = await gravarColeta(espiao, { parlamentares, votacoes, votos, avisos: [] });
+    expect(resultado).toEqual({
+      parlamentares: 100,
+      votacoesNovas: 25,
+      votacoesAtualizadas: 0,
+      votacoesMantidas: 0,
+      votos: 2500,
+    });
+
+    // BEGIN + parlamentar (1) + votacao (1) + delete voto (1) + voto (1) + COMMIT = 6 consultas
+    // (com o limite antigo de 1.000 linhas, 2.500 votos exigiriam 3 lotes = 8 consultas).
+    expect(consultas).toHaveLength(6);
+    const insertsColeta = consultas.filter((c) => c.sql.startsWith('insert into '));
+    expect(insertsColeta).toHaveLength(3);
+    expect(insertsColeta[0]?.sql).toContain('select * from unnest(');
+    expect(insertsColeta[0]?.params).toHaveLength(7); // parlamentar: 7 colunas
+    expect(insertsColeta[1]?.params).toHaveLength(21); // votacao: 21 colunas
+    expect(insertsColeta[2]?.params).toHaveLength(7); // voto: 7 colunas
+
+    // Confere preservação de caracteres especiais e colunas totalmente nulas.
+    const { rows: rowsParl } = await db.query<{ nome: string; partido: string | null }>(
+      `select nome, partido from public.parlamentar where id = 'camara:1'`,
+    );
+    expect(rowsParl[0]?.nome).toBe('Nome, com "aspas", \\barra\\, {chaves} e NULL');
+    expect(await contar(db, 'votacao', 'data_hora is null')).toBe(25);
+    expect(await contar(db, 'voto', 'motivo is null')).toBe(2500);
+
+    // Também verifica gravarCandidatos e gravarVinculos acima de 1.000 linhas.
+    consultas.length = 0;
+    const candidatos = Array.from({ length: 1200 }, (_, i) => ({
+      sqCandidato: String(130000000000 + i),
+      ano: 2026,
+      cargo: 'deputado_federal' as const,
+      uf: 'SP',
+      numero: 1000 + i,
+      nomeUrna: `CANDIDATO ${i}`,
+      nomeCivil: `CANDIDATO CIVIL ${i}`,
+      partido: 'PXA',
+      federacao: null,
+      cdSituacaoTotalizacao: null,
+      situacaoTotalizacao: null,
+      geradoEmTse: '2026-10-07T09:59:27',
+    }));
+    const resCand = await gravarCandidatos(espiao, candidatos);
+    expect(resCand).toEqual({ novos: 1200, atualizados: 0, mantidos: 0 });
+    expect(consultas).toHaveLength(3); // BEGIN + 1 insert unnest + COMMIT
+    expect(consultas[1]?.params).toHaveLength(12); // candidato_tse: 12 colunas
+
+    consultas.length = 0;
+    const vinculos = candidatos.map((c, i) => ({
+      sqCandidato: c.sqCandidato,
+      parlamentarId: `camara:${i + 1}`,
+      casa: 'camara' as const,
+      metodo: 'nome_civil_uf' as const,
+    }));
+    const resVinc = await gravarVinculos(espiao, 2026, vinculos);
+    expect(resVinc).toEqual({ antes: 0, depois: 1200 });
+    expect(consultas).toHaveLength(4); // BEGIN + delete + 1 insert unnest + COMMIT
+    expect(consultas[2]?.params).toHaveLength(4); // vinculo_parlamentar: 4 colunas
+
+    // Entrada vazia não dispara insert.
+    consultas.length = 0;
+    expect(await gravarCandidatos(espiao, [])).toEqual({ novos: 0, atualizados: 0, mantidos: 0 });
+    expect(consultas.filter((c) => c.sql.startsWith('insert into '))).toHaveLength(0);
   });
 });
