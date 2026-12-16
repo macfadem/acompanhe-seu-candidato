@@ -138,7 +138,11 @@ async function main(): Promise<void> {
     maxBytes: 20 * 1024 * 1024,
   });
   console.log(`Baixando as listas da Câmara (${formatarFaixaLegislaturas(legislaturas)}) e do Senado…`);
-  const lista = [...(await listaCamara(cliente, { atual, legislaturas })), ...(await listaSenado(cliente))];
+  const [camara, senado] = await Promise.all([
+    listaCamara(cliente, { atual, legislaturas }),
+    listaSenado(cliente),
+  ]);
+  const lista = [...camara, ...senado];
   const resultado = casar(candidatos, lista, manuais);
   const porCargo = contarPorCargo(candidatos, resultado);
   console.log(
