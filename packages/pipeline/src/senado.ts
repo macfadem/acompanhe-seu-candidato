@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { classificarVotoSenado } from './categorias.js';
 import { janelasMensais } from './datas.js';
-import type { ClienteHttp } from './http.js';
+import { type ClienteHttp, limitador } from './http.js';
 import { juntarColetas } from './juntar.js';
 import { limpar, montarVotos } from './montar.js';
 import { contarPlacar, formatarPlacar, placarDoTexto, placaresIguais } from './placar.js';
@@ -194,14 +194,17 @@ export function lerRespostaSenado(bruto: unknown, contexto: string): { votacoes:
   return { votacoes, avisos };
 }
 
-export async function coletarSenado(cliente: ClienteHttp, de: string, ate: string): Promise<Coleta> {
-  const partes: Coleta[] = [];
-  for (const janela of janelasMensais(de, ate)) {
-    const url = urlVotacoesSenado(janela.de, janela.ate);
-    const { votacoes, avisos } = lerRespostaSenado(await cliente.getJson(url), `votações do Senado (${url})`);
-    const coleta = normalizarRespostaSenado(votacoes);
-    coleta.avisos.push(...avisos);
-    partes.push(coleta);
-  }
+export async function coletarSenado(cliente: ClienteHttp, de: string, ate: string, concorrencia = 3): Promise<Coleta> {
+  const limitar = limitador(concorrencia);
+  const partes = await Promise.all(
+    janelasMensais(de, ate).map(async (janela) => {
+      const url = urlVotacoesSenado(janela.de, janela.ate);
+      const bruto = await limitar(() => cliente.getJson(url));
+      const { votacoes, avisos } = lerRespostaSenado(bruto, `votações do Senado (${url})`);
+      const coleta = normalizarRespostaSenado(votacoes);
+      coleta.avisos.push(...avisos);
+      return coleta;
+    }),
+  );
   return juntarColetas(...partes);
 }

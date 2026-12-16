@@ -371,4 +371,128 @@ describe('Câmara — coleta completa (cliente falso)', () => {
       expect.objectContaining({ tipo: 'formato_inesperado', votacaoId: `camara:${id}` }),
     ]);
   });
+
+  it('listarVotacoesPlenarioCamara busca janelas mensais em paralelo com limite e deduplicação cronológica', async () => {
+    const urlJan = urlListaVotacoesCamara('2026-01-01', '2026-01-31');
+    const urlJanP2 = `${urlJan}&pagina=2`;
+    const urlFev = urlListaVotacoesCamara('2026-02-01', '2026-02-28');
+    const urlMar = urlListaVotacoesCamara('2026-03-01', '2026-03-31');
+    const urlAbr = urlListaVotacoesCamara('2026-04-01', '2026-04-30');
+
+    const base = item('2382675-97');
+    const respostas: Record<string, unknown> = {
+      [urlJan]: {
+        dados: [{ ...base, id: '100-1', data: '2026-01-10', descricao: 'Jan' }],
+        links: [{ rel: 'next', href: urlJanP2 }],
+      },
+      [urlJanP2]: {
+        dados: [{ ...base, id: 'dup-1', data: '2026-01-31', descricao: 'Versão Jan' }],
+        links: [],
+      },
+      [urlFev]: {
+        dados: [{ ...base, id: 'dup-1', data: '2026-02-01', descricao: 'Versão Fev' }],
+        links: [],
+      },
+      [urlMar]: {
+        dados: [{ ...base, id: '300-1', data: '2026-03-10', descricao: 'Mar' }],
+        links: [],
+      },
+      [urlAbr]: {
+        dados: [{ ...base, id: '400-1', data: '2026-04-10', descricao: 'Abr' }],
+        links: [],
+      },
+    };
+
+    let ativas = 0;
+    let maxSimultaneas = 0;
+    const pendentes = new Map<string, () => void>();
+    const cliente = {
+      getJson(url: string) {
+        ativas += 1;
+        maxSimultaneas = Math.max(maxSimultaneas, ativas);
+        return new Promise<unknown>((resolve, reject) => {
+          pendentes.set(url, () => {
+            pendentes.delete(url);
+            ativas -= 1;
+            if (!Object.hasOwn(respostas, url)) {
+              reject(new Error(`URL inesperada: ${url}`));
+              return;
+            }
+            resolve(structuredClone(respostas[url]));
+          });
+        });
+      },
+    };
+
+    const promessa = listarVotacoesPlenarioCamara(cliente, '2026-01-01', '2026-04-30', 2);
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Deve disparar 2 janelas em paralelo (falha se regredir para sequencial) e nunca passar de 2.
+    expect(pendentes.size).toBe(2);
+    expect([...pendentes.keys()]).toEqual([urlJan, urlFev]);
+
+    // Resolve fevereiro antes de janeiro para testar ordem cronológica determinística.
+    pendentes.get(urlFev)?.();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(pendentes.size).toBe(2);
+    expect(pendentes.has(urlMar)).toBe(true);
+
+    // Resolve janeiro p1 -> dispara p2 após liberar slot; libera restantes fora de ordem.
+    pendentes.get(urlJan)?.();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(maxSimultaneas).toBe(2);
+
+    while (pendentes.size > 0) {
+      const ultima = [...pendentes.keys()].at(-1);
+      if (ultima) pendentes.get(ultima)?.();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+
+    const itens = await promessa;
+    expect(maxSimultaneas).toBe(2);
+    expect(itens.map((x) => x.id)).toEqual(['100-1', 'dup-1', '300-1', '400-1']);
+    expect(itens.find((x) => x.id === 'dup-1')?.descricao).toBe('Versão Fev');
+  });
+
+  it('listarVotacoesPlenarioCamara com concorrência 1 serializa janelas e páginas sem travar', async () => {
+    const urlJan = urlListaVotacoesCamara('2026-01-01', '2026-01-31');
+    const urlJanP2 = `${urlJan}&pagina=2`;
+    const urlFev = urlListaVotacoesCamara('2026-02-01', '2026-02-28');
+    const base = item('2382675-97');
+    const cliente = clienteFalso(
+      {
+        [urlJan]: { dados: [{ ...base, id: '100-1' }], links: [{ rel: 'next', href: urlJanP2 }] },
+        [urlJanP2]: { dados: [{ ...base, id: '100-2' }], links: [] },
+        [urlFev]: { dados: [{ ...base, id: '200-1' }], links: [] },
+      },
+      5,
+    );
+    const itens = await listarVotacoesPlenarioCamara(cliente, '2026-01-01', '2026-02-28', 1);
+    expect(itens.map((x) => x.id)).toEqual(['100-1', '100-2', '200-1']);
+    expect(cliente.maxSimultaneas).toBe(1);
+  });
+
+  it('coletarCamara compartilha o limite de concorrência entre listagem mensal e detalhes', async () => {
+    const base = item('2382675-97');
+    const urlJan = urlListaVotacoesCamara('2026-01-01', '2026-01-31');
+    const urlFev = urlListaVotacoesCamara('2026-02-01', '2026-02-28');
+    const urlMar = urlListaVotacoesCamara('2026-03-01', '2026-03-31');
+    const cliente = clienteFalso(
+      {
+        [urlJan]: { dados: [{ ...base, id: '100-1', data: '2026-01-10' }], links: [] },
+        [urlFev]: { dados: [{ ...base, id: '200-1', data: '2026-02-10' }], links: [] },
+        [urlMar]: { dados: [{ ...base, id: '300-1', data: '2026-03-10' }], links: [] },
+        [urlVotosCamara('100-1')]: { dados: [] },
+        [urlVotacaoCamara('100-1')]: { dados: { id: '100-1', proposicoesAfetadas: [] } },
+        [urlVotosCamara('200-1')]: { dados: [] },
+        [urlVotacaoCamara('200-1')]: { dados: { id: '200-1', proposicoesAfetadas: [] } },
+        [urlVotosCamara('300-1')]: { dados: [] },
+        [urlVotacaoCamara('300-1')]: { dados: { id: '300-1', proposicoesAfetadas: [] } },
+      },
+      10,
+    );
+    const coleta = await coletarCamara(cliente, '2026-01-01', '2026-03-31', 2);
+    expect(coleta.votacoes).toHaveLength(3);
+    expect(cliente.maxSimultaneas).toBe(2);
+  });
 });

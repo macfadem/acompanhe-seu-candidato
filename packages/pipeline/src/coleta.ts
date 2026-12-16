@@ -27,8 +27,9 @@ export async function coletar(opcoes: OpcoesColeta): Promise<Coleta> {
   } = opcoes;
   validarData(de);
   validarData(ate);
-  const partes: Coleta[] = [];
-  if (casas.includes('camara')) partes.push(await coletarCamara(cliente, de, ate, concorrencia));
-  if (casas.includes('senado')) partes.push(await coletarSenado(cliente, de, ate));
+  const tarefas: Array<Promise<Coleta>> = [];
+  if (casas.includes('camara')) tarefas.push(coletarCamara(cliente, de, ate, concorrencia));
+  if (casas.includes('senado')) tarefas.push(coletarSenado(cliente, de, ate, concorrencia));
+  const partes = await Promise.all(tarefas);
   return ordenarColeta(juntarColetas(...partes));
 }
