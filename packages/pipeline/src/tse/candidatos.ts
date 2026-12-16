@@ -10,6 +10,7 @@
  *
  * Fonte: TSE — Portal de Dados Abertos (CC-BY).
  */
+import { z } from 'zod';
 import { validarAnoEleicao } from '../ciclo.js';
 import { celulaMarkdown, escaparMarkdown } from '../github.js';
 import { ErroFormato } from '../validar.js';
@@ -82,6 +83,26 @@ export interface CandidatoTse {
   geradoEmTse: string;
 }
 
+export const ArquivoCandidatos = z.object({
+  ano: z.number().int(),
+  candidatos: z.array(
+    z.object({
+      sqCandidato: z.string().regex(/^\d+$/),
+      ano: z.number().int(),
+      cargo: z.enum(['deputado_federal', 'senador']),
+      uf: z.string().regex(/^[A-Z]{2}$/),
+      numero: z.number().int(),
+      nomeUrna: z.string().min(1),
+      nomeCivil: z.string().min(1),
+      partido: z.string().min(1),
+      federacao: z.string().nullable(),
+      cdSituacaoTotalizacao: z.number().int().nullable(),
+      situacaoTotalizacao: z.string().nullable(),
+      geradoEmTse: z.string(),
+    }),
+  ),
+});
+
 export type TipoAvisoTse =
   | 'linha_invalida'
   | 'cargo_divergente'
@@ -143,7 +164,7 @@ export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
       avisar('linha_invalida', `linha ${numeroLinha}: ${campos.length} campos (o cabeçalho tem ${cabecalho.length})`);
       continue;
     }
-    const v = (c: Coluna) => campos[indice[c]]!.trim();
+    const v = (c: Coluna) => (campos[indice[c]] ?? '').trim();
 
     const definicao = CARGOS[v('CD_CARGO')];
     if (!definicao || Number(v('ANO_ELEICAO')) !== ano) {
@@ -175,7 +196,7 @@ export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
       !nulo(nomeCivil) && 'NM_CANDIDATO',
       !nulo(partido) && 'SG_PARTIDO',
     ].filter(Boolean);
-    if (problemas.length > 0) {
+    if (problemas.length > 0 || !geradoEmTse) {
       avisar('linha_invalida', `linha ${numeroLinha} (SQ ${sq || '?'}): campo(s) inválido(s): ${problemas.join(', ')}`);
       continue;
     }
@@ -208,7 +229,7 @@ export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
       federacao: nulo(v('SG_FEDERACAO')),
       cdSituacaoTotalizacao: cdSituacao,
       situacaoTotalizacao: situacao,
-      geradoEmTse: geradoEmTse!,
+      geradoEmTse,
     };
     const anterior = porSq.get(sq);
     if (anterior) {

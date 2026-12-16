@@ -41,8 +41,10 @@ export async function lerMigracoes(pasta: string): Promise<Migracao[]> {
   const migracoes: Migracao[] = [];
   for (const arquivo of arquivos) {
     const m = PADRAO.exec(arquivo);
-    if (!m) throw new Error(`Migração com nome fora do padrão AAAAMMDDHHMMSS_nome.sql: ${arquivo}`);
-    migracoes.push({ versao: m[1]!, nome: m[2]!, sql: await readFile(path.join(pasta, arquivo), 'utf8') });
+    const versao = m?.[1];
+    const nome = m?.[2];
+    if (!versao || !nome) throw new Error(`Migração com nome fora do padrão AAAAMMDDHHMMSS_nome.sql: ${arquivo}`);
+    migracoes.push({ versao, nome, sql: await readFile(path.join(pasta, arquivo), 'utf8') });
   }
   return migracoes;
 }

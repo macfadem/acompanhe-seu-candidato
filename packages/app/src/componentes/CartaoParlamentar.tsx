@@ -23,7 +23,7 @@ export function CartaoParlamentar({ parlamentar, acao }: Props) {
     <li className="cartao">
       <Monograma nome={parlamentar.nome} />
       <span className="cartao-texto">
-        <Link href={caminhoDoParlamentar(parlamentar)} className="cartao-nome">
+        <Link href={caminhoDoParlamentar(parlamentar)} prefetch={false} className="cartao-nome">
           {parlamentar.nome}
         </Link>
         <span className="cartao-detalhe">
@@ -31,7 +31,7 @@ export function CartaoParlamentar({ parlamentar, acao }: Props) {
         </span>
       </span>
       {acao ?? (
-        <Link href={caminhoDeComparar([parlamentar.id])} className="botao-leve" aria-label={`Comparar ${parlamentar.nome}`}>
+        <Link href={caminhoDeComparar([parlamentar.id])} prefetch={false} className="botao-leve" aria-label={`Comparar ${parlamentar.nome}`}>
           Comparar
         </Link>
       )}

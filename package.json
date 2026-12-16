@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "build:pacotes": "npm run build -w @acompanhe/pipeline -w @acompanhe/colinha",
-    "lint": "biome lint .",
+    "lint": "biome lint --error-on-warnings .",
     "typecheck:only": "npm run typecheck -w @acompanhe/pipeline -w @acompanhe/colinha && npm run typecheck:only -w @acompanhe/app",
     "typecheck": "npm run build:pacotes && npm run typecheck:only",
     "test:only": "npm test -w @acompanhe/pipeline -w @acompanhe/colinha && npm run test:only -w @acompanhe/app",

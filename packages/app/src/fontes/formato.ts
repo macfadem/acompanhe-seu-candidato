@@ -14,7 +14,7 @@ export const link = z
   .string('link precisa ser http(s)')
   .refine((v) => /^https?:\/\//i.test(v) && URL.canParse(v), 'link precisa ser http(s)');
 
-const VotacaoLida = VotacaoArquivo.extend({
+const VotacaoLida = VotacaoArquivo.safeExtend({
   proposicao: ProposicaoArquivo.extend({ url: link.nullable() }).nullable(),
   urlFonte: link,
 });

@@ -21,6 +21,10 @@ const ROTAS_OK = [
     marcadores: ['<h1>Buscar parlamentar</h1>'],
   },
   {
+    caminho: '/busca?q=Ana',
+    marcadores: ['<h1>Buscar parlamentar</h1>', 'resultados para “Ana”'],
+  },
+  {
     caminho: '/cargos',
     marcadores: ['<h1>Entenda os cargos</h1>'],
   },
@@ -29,8 +33,20 @@ const ROTAS_OK = [
     marcadores: ['<h1>Comparar lado a lado</h1>'],
   },
   {
+    caminho: '/comparar?p=camara:990001&p=camara:990002',
+    marcadores: ['<h1>Comparar lado a lado</h1>', 'Os mesmos campos', 'Nas mesmas votações'],
+  },
+  {
+    caminho: '/comparar?p=camara:990001,camara:990002',
+    marcadores: ['<h1>Comparar lado a lado</h1>'],
+  },
+  {
     caminho: '/congresso',
     marcadores: ['<h1>O que o Congresso votou</h1>'],
+  },
+  {
+    caminho: '/congresso?casa=senado',
+    marcadores: ['<h1>O que o Congresso votou</h1>', 'com estes filtros'],
   },
   {
     caminho: '/sobre',
@@ -45,9 +61,36 @@ const ROTAS_OK = [
     marcadores: ['O período em números', 'Votações nominais de plenário'],
   },
   {
+    caminho: '/parlamentar/senado/9901',
+    marcadores: ['O período em números', 'Votações nominais de plenário'],
+  },
+  {
     caminho: '/votacao/camara/9900001-1',
     marcadores: ['O que foi votado', 'Como cada partido votou'],
   },
+  {
+    caminho: '/votacao/senado/7990009',
+    marcadores: ['O que foi votado', 'Como cada partido votou'],
+  },
+];
+
+const CABECALHOS_SEGURANCA = {
+  'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+const DIRETIVAS_CSP_OBRIGATORIAS = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline'",
 ];
 
 const ROTAS_404 = [
@@ -103,11 +146,13 @@ async function encerrar(filho) {
   clearTimeout(temporizador);
 }
 
-async function esperarServidor(baseUrl, filho, saida) {
+async function esperarServidor(baseUrl, filho, stdout, stderr) {
   const limite = Date.now() + READY_TIMEOUT_MS;
   while (Date.now() < limite) {
     if (filho.exitCode !== null || filho.signalCode !== null) {
-      throw new Error(`next start encerrou antes de ficar pronto (código ${filho.exitCode}, sinal ${filho.signalCode}):\n${saida.join('')}`);
+      throw new Error(
+        `next start encerrou antes de ficar pronto (código ${filho.exitCode}, sinal ${filho.signalCode}):\nstdout:\n${stdout.join('')}\nstderr:\n${stderr.join('')}`,
+      );
     }
     try {
       const resposta = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(2_000) });
@@ -117,7 +162,49 @@ async function esperarServidor(baseUrl, filho, saida) {
     }
     await new Promise((r) => setTimeout(r, 200));
   }
-  throw new Error(`next start não respondeu em ${READY_TIMEOUT_MS}ms:\n${saida.join('')}`);
+  throw new Error(
+    `next start não respondeu em ${READY_TIMEOUT_MS}ms:\nstdout:\n${stdout.join('')}\nstderr:\n${stderr.join('')}`,
+  );
+}
+
+export function conferirCabecalhos(caminho, headers) {
+  const poweredBy = headers.get('x-powered-by');
+  if (poweredBy !== null) {
+    throw new Error(`${caminho}: cabeçalho x-powered-by não deve estar presente (recebido "${poweredBy}")`);
+  }
+
+  const csp = headers.get('content-security-policy');
+  if (!csp) {
+    throw new Error(`${caminho}: cabeçalho content-security-policy ausente`);
+  }
+  if (csp.includes('unsafe-eval')) {
+    throw new Error(`${caminho}: content-security-policy não deve conter unsafe-eval (recebido "${csp}")`);
+  }
+  const diretivas = new Set(
+    csp
+      .split(';')
+      .map((d) => d.trim())
+      .filter(Boolean),
+  );
+  for (const diretiva of DIRETIVAS_CSP_OBRIGATORIAS) {
+    if (!diretivas.has(diretiva)) {
+      throw new Error(`${caminho}: diretiva CSP ausente: ${diretiva}`);
+    }
+  }
+
+  for (const [chave, esperado] of Object.entries(CABECALHOS_SEGURANCA)) {
+    const recebido = headers.get(chave);
+    if (recebido !== esperado) {
+      throw new Error(`${caminho}: cabeçalho ${chave} esperado "${esperado}", recebido "${recebido ?? 'ausente'}"`);
+    }
+  }
+}
+
+export function conferirStderr(linhasStderr) {
+  const texto = linhasStderr.join('').trim();
+  if (texto.length > 0) {
+    throw new Error(`next start escreveu saída inesperada em stderr:\n${texto}`);
+  }
 }
 
 async function conferirRota(baseUrl, caminho, statusEsperado, marcadores) {
@@ -130,6 +217,7 @@ async function conferirRota(baseUrl, caminho, statusEsperado, marcadores) {
   if (resposta.status !== statusEsperado) {
     throw new Error(`${caminho}: esperado HTTP ${statusEsperado}, recebido HTTP ${resposta.status}`);
   }
+  conferirCabecalhos(caminho, resposta.headers);
   for (const marcador of marcadores) {
     if (!html.includes(marcador)) {
       throw new Error(`${caminho}: marcador ausente no HTML: ${marcador}`);
@@ -138,20 +226,21 @@ async function conferirRota(baseUrl, caminho, statusEsperado, marcadores) {
   console.log(`OK ${resposta.status} ${caminho}`);
 }
 
-async function principal() {
+export async function principal() {
   const require = createRequire(import.meta.url);
   const nextBin = require.resolve('next/dist/bin/next');
   const porta = await portaLivre();
   const baseUrl = `http://${HOST}:${porta}`;
-  const saida = [];
+  const stdout = [];
+  const stderr = [];
 
   const filho = spawn(process.execPath, [nextBin, 'start', '-H', HOST, '-p', String(porta)], {
     cwd: APP_DIR,
     env: ambienteDeExemplo(),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  filho.stdout.on('data', (chunk) => saida.push(String(chunk)));
-  filho.stderr.on('data', (chunk) => saida.push(String(chunk)));
+  filho.stdout.on('data', (chunk) => stdout.push(String(chunk)));
+  filho.stderr.on('data', (chunk) => stderr.push(String(chunk)));
 
   const interromper = () => {
     void encerrar(filho).finally(() => process.exit(1));
@@ -160,7 +249,7 @@ async function principal() {
   process.once('SIGTERM', interromper);
 
   try {
-    await esperarServidor(baseUrl, filho, saida);
+    await esperarServidor(baseUrl, filho, stdout, stderr);
 
     for (const { caminho, marcadores } of ROTAS_OK) {
       await conferirRota(baseUrl, caminho, 200, [...MARCADORES_COMUNS, ...marcadores]);
@@ -168,11 +257,15 @@ async function principal() {
     for (const caminho of ROTAS_404) {
       await conferirRota(baseUrl, caminho, 404, MARCADORES_404);
     }
+    conferirStderr(stderr);
   } finally {
     process.off('SIGINT', interromper);
     process.off('SIGTERM', interromper);
     await encerrar(filho);
   }
+  conferirStderr(stderr);
 }
 
-await principal();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await principal();
+}

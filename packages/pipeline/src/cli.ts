@@ -7,6 +7,7 @@
  */
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { coletar } from './coleta.js';
 import { hojeEmBrasilia, somarDias, validarData } from './datas.js';
@@ -27,14 +28,37 @@ const FONTES = [
   'Senado Federal — Dados Abertos (https://legis.senado.leg.br/dadosabertos)',
 ];
 
+export interface DependenciasCli {
+  coletar?: typeof coletar;
+  hojeEmBrasilia?: typeof hojeEmBrasilia;
+  agora?: () => Date;
+  env?: NodeJS.ProcessEnv;
+  stdout?: (linha: string) => void;
+  stderr?: (linha: string) => void;
+  definirCodigoSaida?: (codigo: number) => void;
+}
+
 function lerCasas(valor: string): Casa[] {
   if (valor === 'ambas') return ['camara', 'senado'];
   if (valor === 'camara' || valor === 'senado') return [valor];
   throw new Error(`--casa inválida: "${valor}" (use camara, senado ou ambas)`);
 }
 
-async function main(): Promise<void> {
+export async function executarCli(argv: readonly string[] = process.argv.slice(2), deps: DependenciasCli = {}): Promise<void> {
+  const coletarDados = deps.coletar ?? coletar;
+  const dataHoje = deps.hojeEmBrasilia ?? hojeEmBrasilia;
+  const agora = deps.agora ?? (() => new Date());
+  const env = deps.env ?? process.env;
+  const stdout = deps.stdout ?? ((linha: string) => console.log(linha));
+  const stderr = deps.stderr ?? ((linha: string) => console.error(linha));
+  const definirCodigoSaida =
+    deps.definirCodigoSaida ??
+    ((codigo: number) => {
+      process.exitCode = codigo;
+    });
+
   const { values } = parseArgs({
+    args: [...argv],
     options: {
       de: { type: 'string' },
       ate: { type: 'string' },
@@ -46,11 +70,11 @@ async function main(): Promise<void> {
     strict: true,
   });
   if (values.ajuda) {
-    console.log(AJUDA);
+    stdout(AJUDA);
     return;
   }
 
-  const ate = values.ate ?? hojeEmBrasilia();
+  const ate = values.ate ?? dataHoje();
   const de = values.de ?? somarDias(ate, -7);
   validarData(de);
   validarData(ate);
@@ -60,36 +84,39 @@ async function main(): Promise<void> {
     throw new Error('--concorrencia deve ser um inteiro de 1 a 6');
   }
 
-  console.log(`Coletando ${casas.join(' e ')} de ${de} a ${ate}…`);
-  const coleta = await coletar({ de, ate, casas, concorrencia });
+  stdout(`Coletando ${casas.join(' e ')} de ${de} a ${ate}…`);
+  const coleta = await coletarDados({ de, ate, casas, concorrencia });
 
   await mkdir(values.saida, { recursive: true });
   const arquivo = path.join(values.saida, `votacoes_${de}_${ate}.json`);
-  const conteudo = { geradoEm: new Date().toISOString(), intervalo: { de, ate }, casas, fontes: FONTES, ...coleta };
+  const conteudo = { geradoEm: agora().toISOString(), intervalo: { de, ate }, casas, fontes: FONTES, ...coleta };
   await writeFile(arquivo, `${JSON.stringify(conteudo, null, 2)}\n`, 'utf8');
-  console.log(`${resumoTexto(coleta)}\nGravado em ${arquivo}`);
-  if (coleta.avisos.length > 0) console.log(`\nAvisos para revisar:\n${detalhesAvisos(coleta.avisos)}`);
+  stdout(`${resumoTexto(coleta)}\nGravado em ${arquivo}`);
+  if (coleta.avisos.length > 0) stdout(`\nAvisos para revisar:\n${detalhesAvisos(coleta.avisos)}`);
 
   // Formato desconhecido precisa de ajuste no código: o resto é gravado, mas a execução
   // termina com erro para que o workflow diário avise por e-mail.
   const foraDoFormato = coleta.avisos.filter((a) => a.tipo === 'formato_inesperado').length;
   if (foraDoFormato > 0) {
-    console.error(
+    stderr(
       `\n${foraDoFormato} votação(ões) ficaram de fora: a API respondeu num formato que o código ainda não conhece.`,
     );
-    process.exitCode = 1;
+    definirCodigoSaida(1);
   }
 
   // No GitHub Actions: cada aviso vira uma anotação, e a página da execução ganha um resumo.
-  if (process.env.GITHUB_ACTIONS === 'true') {
-    for (const linha of anotacoesGithub(coleta.avisos, arquivo)) console.log(linha);
-    const resumoExecucao = process.env.GITHUB_STEP_SUMMARY;
+  if (env.GITHUB_ACTIONS === 'true') {
+    for (const linha of anotacoesGithub(coleta.avisos, arquivo)) stdout(linha);
+    const resumoExecucao = env.GITHUB_STEP_SUMMARY;
     if (resumoExecucao) await appendFile(resumoExecucao, resumoMarkdown(coleta, { de, ate, arquivo }), 'utf8');
   }
 }
 
-main().catch((erro: unknown) => {
-  console.error(erro instanceof Error ? erro.message : erro);
-  if (erro instanceof Error && erro.cause) console.error('Causa:', erro.cause);
-  process.exitCode = 1;
-});
+// Só roda como programa (os testes importam as funções acima).
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  executarCli().catch((erro: unknown) => {
+    console.error(erro instanceof Error ? erro.message : erro);
+    if (erro instanceof Error && erro.cause) console.error('Causa:', erro.cause);
+    process.exitCode = 1;
+  });
+}

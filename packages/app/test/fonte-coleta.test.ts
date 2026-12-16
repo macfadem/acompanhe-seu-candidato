@@ -148,6 +148,13 @@ describe('criarFonteDaColeta', () => {
     await expect(fonte.listarVotacoes({ limite: 0 })).rejects.toThrow(RangeError);
   });
 
+  it('resumo da votação: devolve a votação do catálogo ou null se não existir', async () => {
+    const resumo = await fonte.buscarResumoVotacao('camara', '12-1');
+    expect(resumo?.id).toBe('camara:12-1');
+    expect(resumo).toEqual((await fonte.buscarVotacao('camara', '12-1'))?.votacao);
+    expect(await fonte.buscarResumoVotacao('senado', '12-1')).toBeNull();
+  });
+
   it('detalhe da votação: os votos com o parlamentar, em ordem alfabética', async () => {
     const detalhe = await fonte.buscarVotacao('camara', '12-1');
     expect(detalhe?.votos.map((v) => [v.parlamentar.nome, v.voto.categoria])).toEqual([

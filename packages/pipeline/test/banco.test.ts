@@ -236,7 +236,7 @@ function removerComentariosELiteraisSql(sql: string): string {
         const fim = sql.indexOf(tag, i);
         if (fim === -1) break;
         const trecho = sql.slice(i, fim);
-        out += trecho.replace(/[^\n]/g, '') + ' ';
+        out += `${trecho.replace(/[^\n]/g, '')} `;
         i = fim + tag.length;
         continue;
       }

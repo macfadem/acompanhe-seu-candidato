@@ -175,6 +175,40 @@ describe('listas oficiais', () => {
     await expect(listaCamara(clienteListas(), { legislaturas: [57], atual: 57, minimoNaAtual: 513 })).rejects.toThrow(/só 4 deputados/);
     await expect(listaSenado(clienteListas())).rejects.toThrow(/só 2 senadores/);
     expect(() => nomesCivisCamara('uri;nome\nx;y')).toThrow(/nomeCivil/);
+
+    // URI com barra final continua sendo reconhecida.
+    expect(nomesCivisCamara(`uri;nomeCivil\r\n${CAMARA_API}/deputados/1001/;ANA FICTICIA DE SOUZA`)).toEqual(
+      new Map([['1001', 'ANA FICTICIA DE SOUZA']]),
+    );
+
+    // CSV só com cabeçalho ou com formato de URI irreconhecível falha imediatamente.
+    expect(() => nomesCivisCamara('uri;nomeCivil\r\n')).toThrow(ErroFormato);
+    expect(() => nomesCivisCamara(`uri;nomeCivil\r\n${CAMARA_API}/parlamentares/1001;ANA FICTICIA DE SOUZA`)).toThrow(ErroFormato);
+
+    // CSV truncado abaixo de minimoNaAtual falha reportando contagem e mínimo esperado.
+    const base = clienteListas();
+    const csvTruncado: ClienteHttpTexto = {
+      ...base,
+      async getTexto() {
+        return [
+          'uri;nomeCivil',
+          `${CAMARA_API}/deputados/1001;ANA FICTICIA DE SOUZA`,
+          `${CAMARA_API}/deputados/1002;BRUNO EXEMPLO DA SILVA JÚNIOR`,
+        ].join('\r\n');
+      },
+    };
+    await expect(listaCamara(csvTruncado, { legislaturas: [57], atual: 57, minimoNaAtual: 4 })).rejects.toThrow(
+      /só 2 nomes civis na legislatura 57 \(esperado ≥ 4\)/,
+    );
+
+    // Quando legislaturas omite atual e nenhum deputado recebe nome civil, também falha.
+    const csvSemCoincidencia: ClienteHttpTexto = {
+      ...base,
+      async getTexto() {
+        return ['uri;nomeCivil', `${CAMARA_API}/deputados/9999;OUTRO DEPUTADO`].join('\r\n');
+      },
+    };
+    await expect(listaCamara(csvSemCoincidencia, { legislaturas: [56], atual: 57, minimoNaAtual: 4 })).rejects.toThrow(ErroFormato);
   });
 
   it('Câmara: rejeita link next fora de https://dadosabertos.camara.leg.br/api/v2/ sem fazer requisição', async () => {

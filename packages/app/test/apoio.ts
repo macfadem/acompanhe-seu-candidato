@@ -5,13 +5,18 @@ type Parlamentar = ColetaLida['parlamentares'][number];
 type Votacao = ColetaLida['votacoes'][number];
 type Voto = ColetaLida['votos'][number];
 
+function partirId(id: string): [Parlamentar['casa'], string] {
+  const sep = id.indexOf(':');
+  return [id.slice(0, sep) as Parlamentar['casa'], id.slice(sep + 1)];
+}
+
 export function parlamentar(id: string, nome: string, extra: Partial<Parlamentar> = {}): Parlamentar {
-  const [casa, idCasa] = id.split(':') as [Parlamentar['casa'], string];
+  const [casa, idCasa] = partirId(id);
   return { id, casa, idCasa, nome, partido: 'PEX', uf: 'MG', referenciaData: '2026-10-28', ...extra };
 }
 
 export function votacao(id: string, data: string, extra: Partial<Votacao> = {}): Votacao {
-  const [casa, idCasa] = id.split(':') as [Votacao['casa'], string];
+  const [casa, idCasa] = partirId(id);
   return {
     id,
     casa,

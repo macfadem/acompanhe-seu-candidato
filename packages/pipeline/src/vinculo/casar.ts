@@ -104,8 +104,9 @@ export function casar(
     const civil = normalizarNome(c.nomeCivil);
     for (const casa of ['camara', 'senado'] as const) {
       const exatos = porCivilUf.get(`${casa}|${civil}|${c.uf}`) ?? [];
-      if (exatos.length === 1) {
-        automaticos.push({ sqCandidato: c.sqCandidato, parlamentarId: exatos[0]!.id, casa, metodo: 'nome_civil_uf' });
+      const unico = exatos.length === 1 ? exatos[0] : undefined;
+      if (unico) {
+        automaticos.push({ sqCandidato: c.sqCandidato, parlamentarId: unico.id, casa, metodo: 'nome_civil_uf' });
         continue;
       }
       if (exatos.length > 1) {
