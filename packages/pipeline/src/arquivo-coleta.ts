@@ -19,6 +19,7 @@ const TIPOS_AVISO = [
 export const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD');
 export const casa = z.enum(['camara', 'senado']);
 export const resultado = z.enum(['aprovada', 'rejeitada', 'indefinido']);
+export const uf = z.string().regex(/^[A-Z]{2}$/, 'UF deve ter 2 letras maiúsculas');
 
 export const ProposicaoArquivo = z.object({
   sigla: z.string(),
@@ -29,39 +30,66 @@ export const ProposicaoArquivo = z.object({
   url: z.string().nullable(),
 });
 
-export const VotacaoArquivo = z.object({
-  id: z.string().min(1),
-  casa,
-  idCasa: z.string().min(1),
-  data,
-  dataHora: z.string().nullable(),
-  orgao: z.string(),
-  descricao: z.string(),
-  resultado,
-  secreta: z.boolean(),
-  nominal: z.boolean(),
-  proposicao: ProposicaoArquivo.nullable(),
-  placar: z
-    .object({ sim: z.number().int().min(0), nao: z.number().int().min(0), abstencao: z.number().int().min(0) })
-    .nullable(),
-  urlFonte: z.string(),
-  urlApi: z.string(),
-});
+export const ParlamentarArquivo = z
+  .object({
+    id: z.string().min(1),
+    casa,
+    idCasa: z.string().min(1),
+    nome: z.string().min(1),
+    partido: z.string().nullable(),
+    uf: uf.nullable(),
+    referenciaData: data,
+  })
+  .superRefine((p, ctx) => {
+    if (p.id !== `${p.casa}:${p.idCasa}`) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['id'],
+        message: `id deve ser "${p.casa}:${p.idCasa}"`,
+      });
+    }
+  });
+
+export const VotacaoArquivo = z
+  .object({
+    id: z.string().min(1),
+    casa,
+    idCasa: z.string().min(1),
+    data,
+    dataHora: z.string().nullable(),
+    orgao: z.string(),
+    descricao: z.string(),
+    resultado,
+    secreta: z.boolean(),
+    nominal: z.boolean(),
+    proposicao: ProposicaoArquivo.nullable(),
+    placar: z
+      .object({ sim: z.number().int().min(0), nao: z.number().int().min(0), abstencao: z.number().int().min(0) })
+      .nullable(),
+    urlFonte: z.string(),
+    urlApi: z.string(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.id !== `${v.casa}:${v.idCasa}`) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['id'],
+        message: `id deve ser "${v.casa}:${v.idCasa}"`,
+      });
+    }
+    if (v.nominal && !v.secreta && v.placar === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['placar'],
+        message: 'votação nominal aberta exige placar',
+      });
+    }
+  });
 
 export const ArquivoColetaCompleto = z.object({
   geradoEm: z.string().optional(),
   intervalo: z.object({ de: data, ate: data }).optional(),
-  parlamentares: z.array(
-    z.object({
-      id: z.string().min(1),
-      casa,
-      idCasa: z.string().min(1),
-      nome: z.string().min(1),
-      partido: z.string().nullable(),
-      uf: z.string().nullable(),
-      referenciaData: data,
-    }),
-  ),
+  parlamentares: z.array(ParlamentarArquivo),
   votacoes: z.array(VotacaoArquivo),
   votos: z.array(
     z.object({
@@ -71,7 +99,7 @@ export const ArquivoColetaCompleto = z.object({
       valorOriginal: z.string().nullable(),
       motivo: z.string().nullable(),
       partido: z.string().nullable(),
-      uf: z.string().nullable(),
+      uf: uf.nullable(),
     }),
   ),
   avisos: z.array(z.object({ tipo: z.enum(TIPOS_AVISO), votacaoId: z.string(), detalhe: z.string() })),

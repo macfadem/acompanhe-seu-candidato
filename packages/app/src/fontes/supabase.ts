@@ -9,7 +9,15 @@
  * parlamentar ou os de uma votação.
  */
 import { lerTextoLimitado, MAX_BYTES_PADRAO } from '@acompanhe/pipeline/http';
-import { LinhaParlamentar, LinhaVotacao, LinhaVoto } from '@acompanhe/pipeline/linhas';
+import {
+  COLUNAS,
+  LinhaParlamentar,
+  LinhaVotacao,
+  LinhaVoto,
+  parlamentarDaLinha,
+  votacaoDaLinha,
+  votoDaLinha,
+} from '@acompanhe/pipeline/linhas';
 import { z } from 'zod';
 import { compararMaisRecentePrimeiro, criarFonteDaColeta } from './coleta';
 import { link, type ColetaLida } from './formato';
@@ -76,7 +84,7 @@ export function configuracaoDoSupabase(ambiente: Ambiente): ConfiguracaoDoSupaba
 
 // Linhas das tabelas (supabase/migrations) ---------------------------------------------------
 
-const linhaVotacao = LinhaVotacao.extend({
+const linhaVotacao = LinhaVotacao.safeExtend({
   proposicao_url: link.nullable(),
   url_fonte: link,
 });
@@ -85,57 +93,10 @@ const linhasParlamentar = z.array(LinhaParlamentar);
 const linhasVotacao = z.array(linhaVotacao);
 const linhasVoto = z.array(LinhaVoto);
 
-const COLUNAS = {
-  parlamentar: Object.keys(LinhaParlamentar.shape).join(','),
-  votacao: Object.keys(linhaVotacao.shape).join(','),
-  voto: Object.keys(LinhaVoto.shape).join(','),
-} as const;
-
 type Tabela = keyof typeof COLUNAS;
 type Parlamentar = ColetaLida['parlamentares'][number];
 type Votacao = ColetaLida['votacoes'][number];
 type Voto = ColetaLida['votos'][number];
-
-function parlamentarDaLinha(l: LinhaParlamentar): Parlamentar {
-  return { id: l.id, casa: l.casa, idCasa: l.id_casa, nome: l.nome, partido: l.partido, uf: l.uf, referenciaData: l.referencia_data };
-}
-
-function votacaoDaLinha(l: z.infer<typeof linhaVotacao>): Votacao {
-  return {
-    id: l.id,
-    casa: l.casa,
-    idCasa: l.id_casa,
-    data: l.data,
-    dataHora: l.data_hora,
-    orgao: l.orgao,
-    descricao: l.descricao,
-    resultado: l.resultado,
-    secreta: l.secreta,
-    nominal: l.nominal,
-    proposicao:
-      l.proposicao_sigla !== null && l.proposicao_numero !== null
-        ? { sigla: l.proposicao_sigla, numero: l.proposicao_numero, ano: l.proposicao_ano, ementa: l.proposicao_ementa, idCasa: l.proposicao_id_casa, url: l.proposicao_url }
-        : null,
-    placar:
-      l.placar_sim !== null && l.placar_nao !== null && l.placar_abstencao !== null
-        ? { sim: l.placar_sim, nao: l.placar_nao, abstencao: l.placar_abstencao }
-        : null,
-    urlFonte: l.url_fonte,
-    urlApi: l.url_api,
-  };
-}
-
-function votoDaLinha(l: LinhaVoto): Voto {
-  return {
-    votacaoId: l.votacao_id,
-    parlamentarId: l.parlamentar_id,
-    categoria: l.categoria,
-    valorOriginal: l.valor_original,
-    motivo: l.motivo,
-    partido: l.partido,
-    uf: l.uf,
-  };
-}
 
 // Leitura ----------------------------------------------------------------------------------------
 
