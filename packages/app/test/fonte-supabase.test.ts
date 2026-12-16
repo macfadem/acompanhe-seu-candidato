@@ -121,16 +121,240 @@ describe('fonte do Supabase: o mesmo resultado da fonte do arquivo', () => {
 });
 
 describe('fonte do Supabase: memória e falhas', () => {
-  it('guarda parlamentares e votações pela validade e depois lê de novo', async () => {
+  it('guarda parlamentares e votações pela validade e depois lê de novo em segundo plano', async () => {
     const rede = postgrestDeMentira();
     let agora = 0;
-    const fonte = criarFonteDoSupabase(config, { fetch: rede.fetch, agora: () => agora, validadeEmMs: 1000 });
+    const pendentes: Array<Promise<void>> = [];
+    const fonte = criarFonteDoSupabase(config, {
+      fetch: rede.fetch,
+      agora: () => agora,
+      validadeEmMs: 1000,
+      agendarEmSegundoPlano: (tarefa) => {
+        pendentes.push(tarefa());
+      },
+    });
     await fonte.listarParlamentares();
     const primeiros = rede.pedidos.length;
     await fonte.listarVotacoes();
     expect(rede.pedidos.length).toBe(primeiros);
     agora = 1001;
     await fonte.listarParlamentares();
+    expect(pendentes).toHaveLength(1);
+    await Promise.all(pendentes);
+    expect(rede.pedidos.length).toBe(primeiros * 2);
+  });
+
+  it('devolve o cache expirado sem bloquear enquanto o fetch lento atualiza em segundo plano', async () => {
+    let versao = 1;
+    let agora = 0;
+    let liberarRefresh!: () => void;
+    const refreshPendente = new Promise<void>((resolve) => {
+      liberarRefresh = resolve;
+    });
+    const pendentes: Array<Promise<void>> = [];
+
+    const fetchControlado = (async (entrada: string | URL | Request) => {
+      const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+      if (versao === 2) await refreshPendente;
+      const corpo =
+        tabela === 'parlamentar'
+          ? [
+              {
+                id: 'camara:1',
+                casa: 'camara',
+                id_casa: '1',
+                nome: versao === 1 ? 'Ana v1' : 'Ana v2',
+                partido: 'PEX',
+                uf: 'MG',
+                referencia_data: '2026-01-01',
+              },
+            ]
+          : [];
+      return new Response(JSON.stringify(corpo), { status: 200 });
+    }) as typeof fetch;
+
+    const fonte = criarFonteDoSupabase(config, {
+      fetch: fetchControlado,
+      agora: () => agora,
+      validadeEmMs: 1000,
+      agendarEmSegundoPlano: (tarefa) => {
+        pendentes.push(tarefa());
+      },
+    });
+
+    expect((await fonte.listarParlamentares())[0]?.nome).toBe('Ana v1');
+
+    // TTL expira e o upstream está bloqueado esperando `liberarRefresh`: a chamada deve voltar já com Ana v1.
+    versao = 2;
+    agora = 1001;
+    const resultadoEnquantoCarrega = await fonte.listarParlamentares();
+    expect(resultadoEnquantoCarrega[0]?.nome).toBe('Ana v1');
+    expect(pendentes).toHaveLength(1);
+
+    // Libera o fetch lento e aguarda a atualização em segundo plano terminar.
+    liberarRefresh();
+    await Promise.all(pendentes);
+
+    // Próxima chamada já enxerga o snapshot atualizado sem novo fetch.
+    expect((await fonte.listarParlamentares())[0]?.nome).toBe('Ana v2');
+  });
+
+  it('deduplica 10 chamadas simultâneas com TTL expirado em uma única atualização em segundo plano', async () => {
+    const rede = postgrestDeMentira();
+    let agora = 0;
+    let liberarRefresh!: () => void;
+    const refreshPendente = new Promise<void>((resolve) => {
+      liberarRefresh = resolve;
+    });
+    let segurando = false;
+    const pendentes: Array<Promise<void>> = [];
+
+    const fetchComBarreira = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      if (segurando) await refreshPendente;
+      return rede.fetch(entrada, init);
+    }) as typeof fetch;
+
+    const fonte = criarFonteDoSupabase(config, {
+      fetch: fetchComBarreira,
+      agora: () => agora,
+      validadeEmMs: 1000,
+      agendarEmSegundoPlano: (tarefa) => {
+        pendentes.push(tarefa());
+      },
+    });
+
+    const inicial = await fonte.listarParlamentares();
+    const pedidosIniciais = rede.pedidos.length;
+
+    segurando = true;
+    agora = 1001;
+    const resultados = await Promise.all(Array.from({ length: 10 }, () => fonte.listarParlamentares()));
+    for (const r of resultados) expect(r).toEqual(inicial);
+    expect(pendentes).toHaveLength(1);
+
+    liberarRefresh();
+    await Promise.all(pendentes);
+    expect(rede.pedidos.length).toBe(pedidosIniciais * 2);
+  });
+
+  it('aplica espera exponencial após falhas 503, sem chamadas na janela de espera, e zera após sucesso', async () => {
+    const rede = postgrestDeMentira();
+    let agora = 0;
+    const pendentes: Array<Promise<void>> = [];
+    const rejeicoesNaoTratadas: unknown[] = [];
+    const aoRejeitar = (motivo: unknown) => {
+      rejeicoesNaoTratadas.push(motivo);
+    };
+    process.on('unhandledRejection', aoRejeitar);
+
+    try {
+      const fonte = criarFonteDoSupabase(config, {
+        fetch: rede.fetch,
+        agora: () => agora,
+        validadeEmMs: 1000,
+        esperaAposFalhaEmMs: 30_000,
+        maxEsperaAposFalhaEmMs: 100_000,
+        agendarEmSegundoPlano: (tarefa) => {
+          pendentes.push(tarefa());
+        },
+      });
+
+      const drenar = async () => {
+        await Promise.all(pendentes.splice(0));
+      };
+
+      const antes = await fonte.listarParlamentares();
+      const pedidosAposCargaInicial = rede.pedidos.length;
+
+      // Falha 1 em t = 2_000 → cooldown de 30_000 ms (até t = 32_000)
+      rede.estado.falhar = 503;
+      agora = 2_000;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await drenar();
+      const pedidosAposFalha1 = rede.pedidos.length;
+      expect(pedidosAposFalha1).toBeGreaterThan(pedidosAposCargaInicial);
+
+      // Dentro da janela de 30_000 ms (t = 31_999): zero chamadas ao PostgREST
+      agora = 31_999;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await drenar();
+      expect(rede.pedidos.length).toBe(pedidosAposFalha1);
+
+      // Falha 2 em t = 32_000 → cooldown dobra para 60_000 ms (até t = 92_000)
+      agora = 32_000;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await drenar();
+      const pedidosAposFalha2 = rede.pedidos.length;
+      expect(pedidosAposFalha2).toBeGreaterThan(pedidosAposFalha1);
+
+      // Dentro da janela de 60_000 ms (t = 91_999): zero chamadas
+      agora = 91_999;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await drenar();
+      expect(rede.pedidos.length).toBe(pedidosAposFalha2);
+
+      // Falha 3 em t = 92_000 → 120_000 ms limitado ao teto de 100_000 ms (até t = 192_000)
+      agora = 92_000;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await drenar();
+      const pedidosAposFalha3 = rede.pedidos.length;
+      expect(pedidosAposFalha3).toBeGreaterThan(pedidosAposFalha2);
+
+      // Dentro da janela limitada de 100_000 ms (t = 191_999): zero chamadas
+      agora = 191_999;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await drenar();
+      expect(rede.pedidos.length).toBe(pedidosAposFalha3);
+
+      // Sucesso em t = 192_000 → zera contador de falhas e limpa cooldown
+      rede.estado.falhar = null;
+      agora = 192_000;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await drenar();
+      const pedidosAposSucesso = rede.pedidos.length;
+      expect(pedidosAposSucesso).toBeGreaterThan(pedidosAposFalha3);
+
+      // Nova falha após TTL expirar (t = 193_500) volta ao atraso base de 30_000 ms (até t = 223_500)
+      rede.estado.falhar = 503;
+      agora = 193_500;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await drenar();
+      const pedidosAposNovaFalha = rede.pedidos.length;
+      expect(pedidosAposNovaFalha).toBeGreaterThan(pedidosAposSucesso);
+
+      agora = 223_499;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await drenar();
+      expect(rede.pedidos.length).toBe(pedidosAposNovaFalha);
+
+      agora = 223_500;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await drenar();
+      expect(rede.pedidos.length).toBeGreaterThan(pedidosAposNovaFalha);
+
+      expect(rejeicoesNaoTratadas).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', aoRejeitar);
+    }
+  });
+
+  it('continua atualizando em memória se agendarEmSegundoPlano lançar erro fora de requisição', async () => {
+    const rede = postgrestDeMentira();
+    let agora = 0;
+    const fonte = criarFonteDoSupabase(config, {
+      fetch: rede.fetch,
+      agora: () => agora,
+      validadeEmMs: 1000,
+      agendarEmSegundoPlano: () => {
+        throw new Error('outside request scope');
+      },
+    });
+
+    const antes = await fonte.listarParlamentares();
+    const primeiros = rede.pedidos.length;
+    agora = 1001;
+    expect(await fonte.listarParlamentares()).toEqual(antes);
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(rede.pedidos.length).toBe(primeiros * 2);
   });
 
