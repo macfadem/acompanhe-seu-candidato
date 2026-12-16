@@ -1,4 +1,4 @@
-import { paraLinhasBanco } from './linhas.js';
+import { type LinhaParlamentar, type LinhaVotacao, type LinhaVoto, paraLinhasBanco } from './linhas.js';
 import type { Coleta } from './tipos.js';
 import { emTransacao } from './transacao.js';
 
@@ -23,8 +23,10 @@ export interface ResultadoGravacao {
 
 type Linha = Record<string, unknown>;
 
-/** Postgres aceita no máximo 65.535 parâmetros por comando. */
-const LIMITE_PARAMETROS = 60_000;
+export type TipoColunaPg = 'text' | 'smallint' | 'integer' | 'boolean' | 'date' | 'timestamp' | 'timestamptz';
+
+/** Limite padrão por lote: mantém memória e tempo de cada comando bem abaixo do statement_timeout. */
+export const TAMANHO_LOTE_PADRAO = 50_000;
 
 function lotes<T>(itens: readonly T[], tamanho: number): T[][] {
   const resultado: T[][] = [];
@@ -32,38 +34,79 @@ function lotes<T>(itens: readonly T[], tamanho: number): T[][] {
   return resultado;
 }
 
-/** Monta `insert ... values (...), (...)` com parâmetros numerados. */
-function insertMultiplo(tabela: string, colunas: readonly string[], linhas: readonly Linha[]) {
-  const params: unknown[] = [];
-  const valores = linhas.map((linha) => {
-    const marcadores = colunas.map((coluna) => {
-      params.push(linha[coluna] ?? null);
-      return `$${params.length}`;
-    });
-    return `(${marcadores.join(', ')})`;
-  });
-  return { sql: `insert into public.${tabela} (${colunas.join(', ')}) values ${valores.join(', ')}`, params };
+/** Monta `insert ... select * from unnest($1::tipo1[], ...)` com um parâmetro de array por coluna. */
+function sqlUnnest(tabela: string, colunas: ReadonlyArray<readonly [string, TipoColunaPg]>, sufixo: string): string {
+  const nomes = colunas.map(([nome]) => nome);
+  const argumentos = colunas.map(([, tipo], i) => `$${i + 1}::${tipo}[]`);
+  const base = `insert into public.${tabela} (${nomes.join(', ')}) select * from unnest(${argumentos.join(', ')})`;
+  return sufixo ? `${base} ${sufixo}` : base;
 }
 
-export async function emLotes(
+export async function emLotes<T extends Linha>(
   db: ConexaoSql,
   tabela: string,
-  linhas: readonly Linha[],
+  colunas: Record<keyof T & string, TipoColunaPg>,
+  linhas: readonly T[],
   sufixo: string,
-  tamanhoLote: number,
+  tamanhoLote = TAMANHO_LOTE_PADRAO,
 ): Promise<unknown[]> {
-  const primeira = linhas[0];
-  if (!primeira) return [];
-  const colunas = Object.keys(primeira);
-  const tamanho = Math.max(1, Math.min(tamanhoLote, Math.floor(LIMITE_PARAMETROS / colunas.length)));
+  if (linhas.length === 0) return [];
+  const entradas = Object.entries(colunas) as Array<[keyof T & string, TipoColunaPg]>;
+  if (entradas.length === 0) return [];
+  const tamanho = Math.max(1, Math.floor(tamanhoLote));
+  const sql = sqlUnnest(tabela, entradas, sufixo);
   const retornadas: unknown[] = [];
   for (const lote of lotes(linhas, tamanho)) {
-    const { sql, params } = insertMultiplo(tabela, colunas, lote);
-    const { rows } = await db.query(`${sql} ${sufixo}`, params);
+    const params = entradas.map(([nome]) => lote.map((linha) => linha[nome] ?? null));
+    const { rows } = await db.query(sql, params);
     retornadas.push(...rows);
   }
   return retornadas;
 }
+
+const COLUNAS_PARLAMENTAR: Record<keyof LinhaParlamentar, TipoColunaPg> = {
+  id: 'text',
+  casa: 'text',
+  id_casa: 'text',
+  nome: 'text',
+  partido: 'text',
+  uf: 'text',
+  referencia_data: 'date',
+};
+
+const COLUNAS_VOTACAO: Record<keyof LinhaVotacao, TipoColunaPg> = {
+  id: 'text',
+  casa: 'text',
+  id_casa: 'text',
+  data: 'date',
+  data_hora: 'timestamp',
+  orgao: 'text',
+  descricao: 'text',
+  resultado: 'text',
+  secreta: 'boolean',
+  nominal: 'boolean',
+  proposicao_sigla: 'text',
+  proposicao_numero: 'text',
+  proposicao_ano: 'integer',
+  proposicao_ementa: 'text',
+  proposicao_id_casa: 'text',
+  proposicao_url: 'text',
+  placar_sim: 'integer',
+  placar_nao: 'integer',
+  placar_abstencao: 'integer',
+  url_fonte: 'text',
+  url_api: 'text',
+};
+
+const COLUNAS_VOTO: Record<keyof LinhaVoto, TipoColunaPg> = {
+  votacao_id: 'text',
+  parlamentar_id: 'text',
+  categoria: 'text',
+  valor_original: 'text',
+  motivo: 'text',
+  partido: 'text',
+  uf: 'text',
+};
 
 const ATUALIZA_PARLAMENTAR = `
   on conflict (id) do update set
@@ -109,20 +152,20 @@ export async function gravarColeta(
   coleta: Coleta,
   opcoes: { tamanhoLote?: number } = {},
 ): Promise<ResultadoGravacao> {
-  const tamanhoLote = opcoes.tamanhoLote ?? 1000;
+  const tamanhoLote = opcoes.tamanhoLote ?? TAMANHO_LOTE_PADRAO;
   const linhas = paraLinhasBanco(coleta);
   const nominais = new Set(coleta.votacoes.filter((v) => v.nominal).map((v) => v.id));
   const votosNovos = linhas.voto.filter((v) => nominais.has(v.votacao_id));
 
   return emTransacao(db, async () => {
-    await emLotes(db, 'parlamentar', linhas.parlamentar, ATUALIZA_PARLAMENTAR, tamanhoLote);
-    const retorno = (await emLotes(db, 'votacao', linhas.votacao, ATUALIZA_VOTACAO, tamanhoLote)) as Array<{
+    await emLotes(db, 'parlamentar', COLUNAS_PARLAMENTAR, linhas.parlamentar, ATUALIZA_PARLAMENTAR, tamanhoLote);
+    const retorno = (await emLotes(db, 'votacao', COLUNAS_VOTACAO, linhas.votacao, ATUALIZA_VOTACAO, tamanhoLote)) as Array<{
       nova: boolean;
     }>;
     if (nominais.size > 0) {
       await db.query('delete from public.voto where votacao_id = any($1::text[])', [[...nominais]]);
     }
-    await emLotes(db, 'voto', votosNovos, '', tamanhoLote);
+    await emLotes(db, 'voto', COLUNAS_VOTO, votosNovos, '', tamanhoLote);
 
     const novas = retorno.filter((r) => r.nova).length;
     return {

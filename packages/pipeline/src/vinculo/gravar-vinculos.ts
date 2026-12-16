@@ -1,6 +1,13 @@
-import { type ConexaoSql, emLotes } from '../gravar.js';
+import { type ConexaoSql, emLotes, TAMANHO_LOTE_PADRAO, type TipoColunaPg } from '../gravar.js';
 import { emTransacao } from '../transacao.js';
 import type { Vinculo } from './casar.js';
+
+const COLUNAS_VINCULO_PARLAMENTAR = {
+  sq_candidato: 'text',
+  parlamentar_id: 'text',
+  casa: 'text',
+  metodo: 'text',
+} satisfies Record<string, TipoColunaPg>;
 
 /**
  * Substitui os vínculos dos candidatos do ano numa transação (tudo ou nada). As listas
@@ -11,6 +18,7 @@ export async function gravarVinculos(
   db: ConexaoSql,
   ano: number,
   vinculos: readonly Vinculo[],
+  opcoes: { tamanhoLote?: number } = {},
 ): Promise<{ antes: number; depois: number }> {
   return emTransacao(db, async () => {
     const { rows } = await db.query(
@@ -25,7 +33,7 @@ export async function gravarVinculos(
       casa: v.casa,
       metodo: v.metodo,
     }));
-    await emLotes(db, 'vinculo_parlamentar', linhas, '', 1000);
+    await emLotes(db, 'vinculo_parlamentar', COLUNAS_VINCULO_PARLAMENTAR, linhas, '', opcoes.tamanhoLote ?? TAMANHO_LOTE_PADRAO);
     return { antes: rows.length, depois: linhas.length };
   });
 }

@@ -1,4 +1,4 @@
-import { type ConexaoSql, emLotes } from '../gravar.js';
+import { type ConexaoSql, emLotes, TAMANHO_LOTE_PADRAO, type TipoColunaPg } from '../gravar.js';
 import { emTransacao } from '../transacao.js';
 import type { CandidatoTse } from './candidatos.js';
 
@@ -8,6 +8,21 @@ export interface ResultadoCandidatos {
   /** Já estavam no banco com dado de um arquivo mais novo: mantidos. */
   mantidos: number;
 }
+
+const COLUNAS_CANDIDATO_TSE = {
+  sq_candidato: 'text',
+  ano: 'smallint',
+  cargo: 'text',
+  uf: 'text',
+  numero: 'integer',
+  nome_urna: 'text',
+  nome_civil: 'text',
+  partido: 'text',
+  federacao: 'text',
+  cd_situacao_totalizacao: 'smallint',
+  situacao_totalizacao: 'text',
+  gerado_em_tse: 'timestamp',
+} satisfies Record<string, TipoColunaPg>;
 
 /** Atualiza só com arquivo igual ou mais novo (o TSE regera o arquivo várias vezes por dia). */
 const ATUALIZA_CANDIDATO = `
@@ -48,7 +63,14 @@ export async function gravarCandidatos(
     gerado_em_tse: c.geradoEmTse,
   }));
   return emTransacao(db, async () => {
-    const retorno = (await emLotes(db, 'candidato_tse', linhas, ATUALIZA_CANDIDATO, opcoes.tamanhoLote ?? 1000)) as Array<{
+    const retorno = (await emLotes(
+      db,
+      'candidato_tse',
+      COLUNAS_CANDIDATO_TSE,
+      linhas,
+      ATUALIZA_CANDIDATO,
+      opcoes.tamanhoLote ?? TAMANHO_LOTE_PADRAO,
+    )) as Array<{
       novo: boolean;
     }>;
     const novos = retorno.filter((r) => r.novo).length;
