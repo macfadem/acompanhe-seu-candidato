@@ -1,6 +1,15 @@
 import { z } from 'zod';
-import { casa, data, resultado, uf } from './arquivo-coleta.js';
-import { CATEGORIAS_VOTO, type Coleta, type Parlamentar, type Votacao, type Voto } from './tipos.js';
+import { casa, data, RE_DATA, RE_UF, resultado, uf } from './arquivo-coleta.js';
+import {
+  CATEGORIAS_VOTO,
+  type Casa,
+  type CategoriaVoto,
+  type Coleta,
+  type Parlamentar,
+  type Resultado,
+  type Votacao,
+  type Voto,
+} from './tipos.js';
 
 /** Esquemas das linhas no formato das tabelas de supabase/migrations (snake_case). */
 export const LinhaParlamentar = z
@@ -153,6 +162,242 @@ export function votoDaLinha(l: LinhaVoto): Voto {
     partido: l.partido,
     uf: l.uf,
   };
+}
+
+const CATEGORIAS_VOTO_SET: ReadonlySet<string> = new Set(CATEGORIAS_VOTO);
+
+function ehRegistro(valor: unknown): valor is Record<string, unknown> {
+  return typeof valor === 'object' && valor !== null && !Array.isArray(valor);
+}
+
+function idCorrespondeACasa(id: string, casaValor: Casa, idCasa: string): boolean {
+  return (
+    id.length === casaValor.length + 1 + idCasa.length &&
+    id.charCodeAt(casaValor.length) === 58 &&
+    id.startsWith(casaValor) &&
+    id.endsWith(idCasa)
+  );
+}
+
+function ehInteiroNaoNegativo(valor: unknown): valor is number {
+  return typeof valor === 'number' && Number.isSafeInteger(valor) && valor >= 0;
+}
+
+export interface OpcoesValidacaoVotacao {
+  /** Validação extra aplicada a `url_fonte` e a `proposicao_url` não nulo (ex.: exigir http(s)). */
+  validarLink?: (url: string) => boolean;
+}
+
+/**
+ * Caminho rápido de passagem única para `LinhaParlamentar` + `parlamentarDaLinha`.
+ * Retorna `null` se qualquer linha falhar, para o chamador delegar ao esquema Zod e manter
+ * mensagens de erro idênticas.
+ */
+export function parlamentaresDasLinhas(linhas: readonly unknown[]): Parlamentar[] | null {
+  if (!Array.isArray(linhas)) return null;
+  const n = linhas.length;
+  const saida = new Array<Parlamentar>(n);
+  for (let i = 0; i < n; i++) {
+    const item = linhas[i];
+    if (!ehRegistro(item)) return null;
+
+    const id = item.id;
+    if (typeof id !== 'string' || id.length === 0) return null;
+
+    const casaValor = item.casa;
+    if (casaValor !== 'camara' && casaValor !== 'senado') return null;
+
+    const idCasa = item.id_casa;
+    if (typeof idCasa !== 'string' || idCasa.length === 0) return null;
+    if (!idCorrespondeACasa(id, casaValor, idCasa)) return null;
+
+    const nome = item.nome;
+    if (typeof nome !== 'string' || nome.length === 0) return null;
+
+    const partido = item.partido;
+    if (partido !== null && typeof partido !== 'string') return null;
+
+    const ufValor = item.uf;
+    if (ufValor !== null && (typeof ufValor !== 'string' || !RE_UF.test(ufValor))) return null;
+
+    const referenciaData = item.referencia_data;
+    if (typeof referenciaData !== 'string' || !RE_DATA.test(referenciaData)) return null;
+
+    saida[i] = {
+      id,
+      casa: casaValor,
+      idCasa,
+      nome,
+      partido,
+      uf: ufValor,
+      referenciaData,
+    };
+  }
+  return saida;
+}
+
+/**
+ * Caminho rápido de passagem única para `LinhaVotacao` + `votacaoDaLinha`.
+ * Retorna `null` se qualquer linha falhar, para o chamador delegar ao esquema Zod e manter
+ * mensagens de erro idênticas.
+ */
+export function votacoesDasLinhas(linhas: readonly unknown[], opcoes?: OpcoesValidacaoVotacao): Votacao[] | null {
+  if (!Array.isArray(linhas)) return null;
+  const validarLink = opcoes?.validarLink;
+  const n = linhas.length;
+  const saida = new Array<Votacao>(n);
+  for (let i = 0; i < n; i++) {
+    const item = linhas[i];
+    if (!ehRegistro(item)) return null;
+
+    const id = item.id;
+    if (typeof id !== 'string' || id.length === 0) return null;
+
+    const casaValor = item.casa;
+    if (casaValor !== 'camara' && casaValor !== 'senado') return null;
+
+    const idCasa = item.id_casa;
+    if (typeof idCasa !== 'string' || idCasa.length === 0) return null;
+    if (!idCorrespondeACasa(id, casaValor, idCasa)) return null;
+
+    const dataValor = item.data;
+    if (typeof dataValor !== 'string' || !RE_DATA.test(dataValor)) return null;
+
+    const dataHora = item.data_hora;
+    if (dataHora !== null && typeof dataHora !== 'string') return null;
+
+    const orgao = item.orgao;
+    if (typeof orgao !== 'string') return null;
+
+    const descricao = item.descricao;
+    if (typeof descricao !== 'string') return null;
+
+    const resultadoValor = item.resultado;
+    if (resultadoValor !== 'aprovada' && resultadoValor !== 'rejeitada' && resultadoValor !== 'indefinido') return null;
+
+    const secreta = item.secreta;
+    if (typeof secreta !== 'boolean') return null;
+
+    const nominal = item.nominal;
+    if (typeof nominal !== 'boolean') return null;
+
+    const proposicaoSigla = item.proposicao_sigla;
+    if (proposicaoSigla !== null && typeof proposicaoSigla !== 'string') return null;
+
+    const proposicaoNumero = item.proposicao_numero;
+    if (proposicaoNumero !== null && typeof proposicaoNumero !== 'string') return null;
+
+    const proposicaoAno = item.proposicao_ano;
+    if (proposicaoAno !== null && (typeof proposicaoAno !== 'number' || !Number.isSafeInteger(proposicaoAno))) {
+      return null;
+    }
+
+    const proposicaoEmenta = item.proposicao_ementa;
+    if (proposicaoEmenta !== null && typeof proposicaoEmenta !== 'string') return null;
+
+    const proposicaoIdCasa = item.proposicao_id_casa;
+    if (proposicaoIdCasa !== null && typeof proposicaoIdCasa !== 'string') return null;
+
+    const proposicaoUrl = item.proposicao_url;
+    if (proposicaoUrl !== null && (typeof proposicaoUrl !== 'string' || (validarLink && !validarLink(proposicaoUrl)))) {
+      return null;
+    }
+
+    const placarSim = item.placar_sim;
+    if (placarSim !== null && !ehInteiroNaoNegativo(placarSim)) return null;
+
+    const placarNao = item.placar_nao;
+    if (placarNao !== null && !ehInteiroNaoNegativo(placarNao)) return null;
+
+    const placarAbstencao = item.placar_abstencao;
+    if (placarAbstencao !== null && !ehInteiroNaoNegativo(placarAbstencao)) return null;
+
+    if (nominal && !secreta && (placarSim === null || placarNao === null || placarAbstencao === null)) return null;
+
+    const urlFonte = item.url_fonte;
+    if (typeof urlFonte !== 'string' || (validarLink && !validarLink(urlFonte))) return null;
+
+    const urlApi = item.url_api;
+    if (typeof urlApi !== 'string') return null;
+
+    saida[i] = {
+      id,
+      casa: casaValor,
+      idCasa,
+      data: dataValor,
+      dataHora,
+      orgao,
+      descricao,
+      resultado: resultadoValor as Resultado,
+      secreta,
+      nominal,
+      proposicao:
+        proposicaoSigla !== null && proposicaoNumero !== null
+          ? {
+              sigla: proposicaoSigla,
+              numero: proposicaoNumero,
+              ano: proposicaoAno,
+              ementa: proposicaoEmenta,
+              idCasa: proposicaoIdCasa,
+              url: proposicaoUrl,
+            }
+          : null,
+      placar:
+        placarSim !== null && placarNao !== null && placarAbstencao !== null
+          ? { sim: placarSim, nao: placarNao, abstencao: placarAbstencao }
+          : null,
+      urlFonte,
+      urlApi,
+    };
+  }
+  return saida;
+}
+
+/**
+ * Caminho rápido de passagem única para `LinhaVoto` + `votoDaLinha`.
+ * Retorna `null` se qualquer linha falhar, para o chamador delegar ao esquema Zod e manter
+ * mensagens de erro idênticas.
+ */
+export function votosDasLinhas(linhas: readonly unknown[]): Voto[] | null {
+  if (!Array.isArray(linhas)) return null;
+  const n = linhas.length;
+  const saida = new Array<Voto>(n);
+  for (let i = 0; i < n; i++) {
+    const item = linhas[i];
+    if (!ehRegistro(item)) return null;
+
+    const votacaoId = item.votacao_id;
+    if (typeof votacaoId !== 'string' || votacaoId.length === 0) return null;
+
+    const parlamentarId = item.parlamentar_id;
+    if (typeof parlamentarId !== 'string' || parlamentarId.length === 0) return null;
+
+    const categoria = item.categoria;
+    if (typeof categoria !== 'string' || !CATEGORIAS_VOTO_SET.has(categoria)) return null;
+
+    const valorOriginal = item.valor_original;
+    if (valorOriginal !== null && typeof valorOriginal !== 'string') return null;
+
+    const motivo = item.motivo;
+    if (motivo !== null && typeof motivo !== 'string') return null;
+
+    const partido = item.partido;
+    if (partido !== null && typeof partido !== 'string') return null;
+
+    const ufValor = item.uf;
+    if (ufValor !== null && (typeof ufValor !== 'string' || !RE_UF.test(ufValor))) return null;
+
+    saida[i] = {
+      votacaoId,
+      parlamentarId,
+      categoria: categoria as CategoriaVoto,
+      valorOriginal,
+      motivo,
+      partido,
+      uf: ufValor,
+    };
+  }
+  return saida;
 }
 
 /** Linhas no formato das tabelas de supabase/migrations (snake_case). */

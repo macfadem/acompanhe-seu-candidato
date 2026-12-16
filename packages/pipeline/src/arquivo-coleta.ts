@@ -16,10 +16,12 @@ const TIPOS_AVISO = [
   'formato_inesperado',
 ] as const satisfies readonly TipoAviso[];
 
-export const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data no formato AAAA-MM-DD');
+export const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
+export const RE_UF = /^[A-Z]{2}$/;
+export const data = z.string().regex(RE_DATA, 'data no formato AAAA-MM-DD');
 export const casa = z.enum(['camara', 'senado']);
 export const resultado = z.enum(['aprovada', 'rejeitada', 'indefinido']);
-export const uf = z.string().regex(/^[A-Z]{2}$/, 'UF deve ter 2 letras maiúsculas');
+export const uf = z.string().regex(RE_UF, 'UF deve ter 2 letras maiúsculas');
 
 export const ProposicaoArquivo = z.object({
   sigla: z.string(),
