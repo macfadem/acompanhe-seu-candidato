@@ -276,6 +276,9 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       const porVotacao = new Map((await votosDo('parlamentar_id', parlamentarId)).map((v) => [v.votacaoId, v]));
       return registros.map(({ votacao }) => ({ votacao, voto: porVotacao.get(votacao.id) ?? null }));
     },
+    async buscarResumoVotacao(casa, idCasa) {
+      return (await dados()).votacoes.get(`${casa}:${idCasa}`) ?? null;
+    },
     async buscarVotacao(casa, idCasa): Promise<DetalheDaVotacao | null> {
       const { fonte, parlamentares } = await dados();
       const base = await fonte.buscarVotacao(casa, idCasa);

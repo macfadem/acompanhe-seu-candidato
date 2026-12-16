@@ -33,7 +33,7 @@ export function ListaDeVotacoes({ votacoes }: { votacoes: readonly Votacao[] }) 
                     {hora ? `, ${hora}` : null}
                   </p>
                   <Etiquetas votacao={v} />
-                  <Link href={caminhoDaVotacao(v)} className="pauta-titulo">
+                  <Link href={caminhoDaVotacao(v)} prefetch={false} className="pauta-titulo">
                     {titulo}
                   </Link>
                   {v.proposicao?.ementa ? <p>{v.proposicao.ementa}</p> : null}

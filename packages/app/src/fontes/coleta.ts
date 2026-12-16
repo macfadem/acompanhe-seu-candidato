@@ -240,6 +240,9 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
       }
       return { itens, total };
     },
+    async buscarResumoVotacao(casa, idCasa) {
+      return votacoes.get(`${casa}:${idCasa}`) ?? null;
+    },
     async buscarVotacao(casa, idCasa) {
       const votacao = votacoes.get(`${casa}:${idCasa}`);
       if (!votacao) return null;

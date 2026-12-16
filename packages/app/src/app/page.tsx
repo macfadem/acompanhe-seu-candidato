@@ -43,7 +43,7 @@ export default async function Inicio() {
             const n = porUf.get(sigla) ?? 0;
             return (
               <li key={sigla}>
-                <Link href={caminhoDaUf(sigla)}>
+                <Link href={caminhoDaUf(sigla)} prefetch={false}>
                   <strong>{sigla}</strong>
                   <span className="uf-nome">{nome}</span>
                   <span className="uf-contagem">{n === 0 ? 'Sem registros' : plural(n, 'parlamentar', 'parlamentares')}</span>

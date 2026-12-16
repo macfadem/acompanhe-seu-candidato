@@ -73,6 +73,13 @@ describe('fonte do Supabase: o mesmo resultado da fonte do arquivo', () => {
     }
   });
 
+  it('resumo de cada votação: igual ao arquivo e null quando não existe', async () => {
+    const { itens } = await arquivo.listarVotacoes({ limite: 1000 });
+    expect(itens.length).toBeGreaterThan(10);
+    for (const v of itens) expect(await supabase.buscarResumoVotacao(v.casa, v.idCasa)).toEqual(await arquivo.buscarResumoVotacao(v.casa, v.idCasa));
+    expect(await supabase.buscarResumoVotacao('camara', 'nao-existe')).toBeNull();
+  });
+
   it('página de cada votação, com os votos e as outras votações da proposição', async () => {
     const { itens } = await arquivo.listarVotacoes({ limite: 1000 });
     expect(itens.length).toBeGreaterThan(10);
@@ -407,4 +414,24 @@ describe('regressão: perfil deriva votos de registrosDoParlamentar sem duplicar
       expect(derivado).toEqual(await arquivo.votosDoParlamentar('camara:1', { limite: LIMITE_PADRAO }));
     },
   );
+});
+
+describe('regressão: buscarResumoVotacao lê apenas do catálogo em memória sem consultar /rest/v1/voto', () => {
+  it('resolve votações existentes e ausentes com zero requisições a /rest/v1/voto', async () => {
+    const dadosExemplo = coletaDeExemplo();
+    const rede = postgrestDeMentira(dadosExemplo);
+    const supabase = criarFonteDoSupabase(config, { fetch: rede.fetch });
+    const arquivo = criarFonteDaColeta(lerColeta(dadosExemplo, 'exemplo'), { tipo: 'exemplo' });
+
+    const { itens } = await arquivo.listarVotacoes({ limite: 5 });
+    expect(itens.length).toBeGreaterThan(0);
+
+    for (const v of itens) {
+      expect(await supabase.buscarResumoVotacao(v.casa, v.idCasa)).toEqual(v);
+    }
+    expect(await supabase.buscarResumoVotacao('camara', 'nao-existe')).toBeNull();
+
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(0);
+    expect(rede.pedidos.some((p) => p.tabela === 'votacao')).toBe(true);
+  });
 });
