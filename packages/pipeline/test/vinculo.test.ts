@@ -205,6 +205,156 @@ describe('listas oficiais', () => {
     });
     expect(await listaSenado(cliente, { minimo: 1 })).toMatchObject([{ id: 'senado:1', uf: 'AC', nomeCivil: null }]);
   });
+
+  it('sobrepõe legislaturas da Câmara, deputados.csv e Senado com concorrência máxima 3 e preferência pela legislatura mais recente', async () => {
+    const esperar = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    let ativasCamara = 0;
+    let picoCamara = 0;
+    let ativasTotal = 0;
+    let picoTotal = 0;
+    let csvEmVooComLegislatura = false;
+    let senadoEmVooComCamara = false;
+    let legislaturasAtivas = 0;
+    let csvAtivo = false;
+    let senadoAtivo = false;
+
+    const atrasoPorUrl: Record<string, number> = {
+      // Legislaturas mais antigas resolvem antes da mais recente (58) para testar deduplicação.
+      [urlDeputados(58)]: 80,
+      [urlDeputados(57)]: 50,
+      [urlDeputados(57, 2)]: 30,
+      [urlDeputados(56)]: 10,
+      [urlDeputados(55)]: 10,
+      [CAMARA_CSV_DEPUTADOS]: 60,
+      [SENADO_LISTA_ATUAL]: 60,
+    };
+
+    const respostasJson: Record<string, unknown> = {
+      [urlDeputados(58)]: {
+        dados: [deputado(1001, 'Ana da Saúde', 'BA', 'PXC', 58)],
+        links: [],
+      },
+      [urlDeputados(57)]: {
+        dados: [deputado(1001, 'Ana da Saúde', 'MG', 'PXA', 57), deputado(1002, 'Bruno do Povo', 'MG', 'PXB', 57)],
+        links: [{ rel: 'next', href: urlDeputados(57, 2) }],
+      },
+      [urlDeputados(57, 2)]: {
+        dados: [deputado(1003, 'Daniel', 'SP', 'PXA', 57), deputado(1004, 'Fernando Exemplar', 'MG', 'PXA', 57)],
+        links: [],
+      },
+      [urlDeputados(56)]: {
+        dados: [deputado(1001, 'Ana da Saúde', 'RJ', 'PXZ', 56), deputado(900, 'Antigo', 'RJ', 'PXA', 56)],
+        links: [],
+      },
+      [urlDeputados(55)]: {
+        dados: [deputado(900, 'Antigo', 'RS', 'PXD', 55)],
+        links: [],
+      },
+      [SENADO_LISTA_ATUAL]: {
+        ListaParlamentarEmExercicio: {
+          Parlamentares: {
+            Parlamentar: [
+              { IdentificacaoParlamentar: { CodigoParlamentar: '5001', NomeParlamentar: 'Gabi', NomeCompletoParlamentar: 'Gabriela Modelo', UfParlamentar: 'SP' } },
+            ],
+          },
+        },
+      },
+    };
+
+    const cliente: ClienteHttpTexto = {
+      async getJson(url) {
+        const ehCamara = url.startsWith(CAMARA_API);
+        ativasTotal += 1;
+        picoTotal = Math.max(picoTotal, ativasTotal);
+        if (ehCamara) {
+          ativasCamara += 1;
+          legislaturasAtivas += 1;
+          picoCamara = Math.max(picoCamara, ativasCamara);
+          if (csvAtivo) csvEmVooComLegislatura = true;
+          if (senadoAtivo) senadoEmVooComCamara = true;
+        } else {
+          senadoAtivo = true;
+          if (ativasCamara > 0) senadoEmVooComCamara = true;
+        }
+        try {
+          await esperar(atrasoPorUrl[url] ?? 10);
+          if (!(url in respostasJson)) throw new Error(`URL não prevista: ${url}`);
+          return respostasJson[url];
+        } finally {
+          ativasTotal -= 1;
+          if (ehCamara) {
+            ativasCamara -= 1;
+            legislaturasAtivas -= 1;
+          } else {
+            senadoAtivo = false;
+          }
+        }
+      },
+      async getTexto(url) {
+        if (url !== CAMARA_CSV_DEPUTADOS) throw new Error(`URL não prevista: ${url}`);
+        ativasTotal += 1;
+        picoTotal = Math.max(picoTotal, ativasTotal);
+        ativasCamara += 1;
+        csvAtivo = true;
+        picoCamara = Math.max(picoCamara, ativasCamara);
+        if (legislaturasAtivas > 0) csvEmVooComLegislatura = true;
+        if (senadoAtivo) senadoEmVooComCamara = true;
+        try {
+          await esperar(atrasoPorUrl[url] ?? 10);
+          return CSV_DEPUTADOS;
+        } finally {
+          ativasTotal -= 1;
+          ativasCamara -= 1;
+          csvAtivo = false;
+        }
+      },
+    };
+
+    const [camara, senado] = await Promise.all([
+      listaCamara(cliente, { legislaturas: [55, 56, 57, 58], atual: 57, minimoNaAtual: 4 }),
+      listaSenado(cliente, { minimo: 1 }),
+    ]);
+
+    expect(picoCamara).toBeLessThanOrEqual(3);
+    expect(picoCamara).toBe(3);
+    expect(picoTotal).toBe(4); // 3 na Câmara + 1 no Senado em paralelo
+    expect(csvEmVooComLegislatura).toBe(true);
+    expect(senadoEmVooComCamara).toBe(true);
+    expect(senado).toHaveLength(1);
+    // Deduplicação continua preferindo a legislatura mais recente mesmo com 55/56 resolvendo antes.
+    expect(camara.find((p) => p.id === 'camara:1001')).toMatchObject({ uf: 'BA', partido: 'PXC', referencia: '58', nomeCivil: 'ANA FICTICIA DE SOUZA' });
+    expect(camara.find((p) => p.id === 'camara:900')).toMatchObject({ uf: 'RJ', partido: 'PXA', referencia: '56', nomeCivil: 'OUTRA PESSOA' });
+  });
+
+  it('Câmara: falha na paginação lança ErroFormato sem unhandledRejection mesmo quando deputados.csv também rejeita', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const urlInicial = urlDeputados(57);
+      const cliente: ClienteHttpTexto = {
+        async getJson(url) {
+          if (url !== urlInicial) throw new Error(`URL não prevista: ${url}`);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return {
+            dados: [deputado(1001, 'Ana da Saúde', 'MG', 'PXA', 57)],
+            links: [{ rel: 'next', href: 'http://127.0.0.1:8080/ssrf-canary' }],
+          };
+        },
+        async getTexto(url) {
+          throw new ErroHttp(404, url);
+        },
+      };
+
+      await expect(listaCamara(cliente, { legislaturas: [57], atual: 57, minimoNaAtual: 1 })).rejects.toThrow(ErroFormato);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });
 
 describe('casamento por nome civil + UF', () => {

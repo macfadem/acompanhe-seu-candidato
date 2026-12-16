@@ -12,7 +12,7 @@
 import { z } from 'zod';
 import { proximaPagina } from '../camara.js';
 import { DEPUTADOS_FEDERAIS, legislaturaAtual, legislaturasPadrao } from '../ciclo.js';
-import { type ClienteHttp, type ClienteHttpTexto, ErroHttp } from '../http.js';
+import { type ClienteHttp, type ClienteHttpTexto, ErroHttp, limitador } from '../http.js';
 import { linhasCsv } from '../tse/csv.js';
 import type { Casa } from '../tipos.js';
 import { ErroFormato, validar } from '../validar.js';
@@ -55,33 +55,43 @@ const PaginaDeputados = z.object({
  */
 export async function listaCamara(
   cliente: ClienteHttpTexto,
-  opcoes: { legislaturas?: number[]; atual?: number; minimoNaAtual?: number; data?: string } = {},
+  opcoes: { legislaturas?: number[]; atual?: number; minimoNaAtual?: number; data?: string; concorrencia?: number } = {},
 ): Promise<ParlamentarLista[]> {
   const atual = opcoes.atual ?? legislaturaAtual(opcoes.data);
   const legislaturas = [...(opcoes.legislaturas ?? legislaturasPadrao(atual))].sort((a, b) => b - a);
   const minimo = opcoes.minimoNaAtual ?? DEPUTADOS_FEDERAIS;
-  const porId = new Map<string, ParlamentarLista>();
+  const limitar = limitador(opcoes.concorrencia ?? 3);
 
-  for (const legislatura of legislaturas) {
+  const csvPromise = limitar(() => cliente.getTexto(CAMARA_CSV_DEPUTADOS)).then(
+    (texto) => ({ ok: true as const, texto }),
+    (erro: unknown) => ({ ok: false as const, erro }),
+  );
+
+  async function coletarLegislatura(legislatura: number): Promise<ParlamentarLista[]> {
     let url: string | null =
       `${CAMARA_API}/deputados?idLegislatura=${legislatura}&itens=100&ordem=ASC&ordenarPor=nome`;
     const vistos = new Set<string>();
+    const itens: ParlamentarLista[] = [];
     for (let paginas = 0; url; paginas++) {
       if (paginas > 50) throw new ErroFormato(`Câmara: paginação sem fim em /deputados?idLegislatura=${legislatura}`);
+      const urlAtual = url;
       let bruto: unknown;
       try {
-        bruto = await cliente.getJson(url);
+        bruto = await limitar(() => cliente.getJson(urlAtual));
       } catch (erro) {
         const futura = legislatura > atual && erro instanceof ErroHttp && erro.status >= 400 && erro.status < 500;
         if (futura) break; // ainda não existe na API
         throw erro;
       }
-      const pagina: z.infer<typeof PaginaDeputados> = validar(PaginaDeputados, bruto, `Câmara /deputados (legislatura ${legislatura})`);
+      const pagina: z.infer<typeof PaginaDeputados> = validar(
+        PaginaDeputados,
+        bruto,
+        `Câmara /deputados (legislatura ${legislatura})`,
+      );
       for (const d of pagina.dados) {
         const idCasa = String(d.id);
         vistos.add(idCasa);
-        if (porId.has(`camara:${idCasa}`)) continue; // fica a legislatura mais recente
-        porId.set(`camara:${idCasa}`, {
+        itens.push({
           id: `camara:${idCasa}`,
           casa: 'camara',
           idCasa,
@@ -95,11 +105,25 @@ export async function listaCamara(
       url = proximaPagina(pagina.links);
     }
     if (legislatura === atual && vistos.size < minimo) {
-      throw new ErroFormato(`Câmara: só ${vistos.size} deputados na legislatura ${legislatura} (esperado ≥ ${minimo}) — lista incompleta?`);
+      throw new ErroFormato(
+        `Câmara: só ${vistos.size} deputados na legislatura ${legislatura} (esperado ≥ ${minimo}) — lista incompleta?`,
+      );
+    }
+    return itens;
+  }
+
+  const porLegislatura = await Promise.all(legislaturas.map(coletarLegislatura));
+  const porId = new Map<string, ParlamentarLista>();
+  for (const itens of porLegislatura) {
+    for (const item of itens) {
+      if (porId.has(item.id)) continue; // fica a legislatura mais recente
+      porId.set(item.id, item);
     }
   }
 
-  const civis = nomesCivisCamara(await cliente.getTexto(CAMARA_CSV_DEPUTADOS));
+  const csv = await csvPromise;
+  if (!csv.ok) throw csv.erro;
+  const civis = nomesCivisCamara(csv.texto);
   for (const p of porId.values()) p.nomeCivil = civis.get(p.idCasa) ?? null;
   return [...porId.values()];
 }
