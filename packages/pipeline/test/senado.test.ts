@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { normalizarRespostaSenado, normalizarVotacaoSenado, RespostaVotacoesSenado, type VotacaoSenado } from '../src/senado.js';
+import {
+  coletarSenado,
+  normalizarRespostaSenado,
+  normalizarVotacaoSenado,
+  RespostaVotacoesSenado,
+  urlVotacoesSenado,
+  type VotacaoSenado,
+} from '../src/senado.js';
 import type { Coleta, Votacao } from '../src/tipos.js';
 import { validar } from '../src/validar.js';
-import { fixture } from './apoio.js';
+import { clienteFalso, fixture } from './apoio.js';
 
 const lerFixture = (): VotacaoSenado[] =>
   validar(RespostaVotacoesSenado, fixture('senado-votacao-2026-06.json'), 'fixture do Senado');
@@ -160,5 +167,92 @@ describe('Senado — avisos e casos de borda', () => {
     const coleta = normalizarVotacaoSenado(plp55)!;
     expect(coleta.votos).toHaveLength(81);
     expect(coleta.avisos.map((a) => a.tipo)).toContain('voto_duplicado');
+  });
+});
+
+describe('Senado — coleta mensal com concorrência limitada', () => {
+  const primeiraVotacao = () => {
+    const primeira = lerFixture()[0];
+    if (!primeira) throw new Error('fixture do Senado vazia');
+    return primeira;
+  };
+
+  it('busca janelas mensais em paralelo até o limite e preserva ordem cronológica', async () => {
+    const base = primeiraVotacao();
+    const votosBase = (base.votos ?? []).slice(0, 1);
+    const urlJan = urlVotacoesSenado('2026-01-01', '2026-01-31');
+    const urlFev = urlVotacoesSenado('2026-02-01', '2026-02-28');
+    const urlMar = urlVotacoesSenado('2026-03-01', '2026-03-31');
+    const urlAbr = urlVotacoesSenado('2026-04-01', '2026-04-30');
+
+    const respostas: Record<string, unknown> = {
+      [urlJan]: [
+        { ...base, codigoSessaoVotacao: 8001, dataSessao: '2026-01-10', votos: votosBase },
+        { codigoSessaoVotacao: 9001, dataSessao: 20260110, informeLegislativo: { siglaColegiado: 'PLEN' } },
+      ],
+      [urlFev]: [{ ...base, codigoSessaoVotacao: 8002, dataSessao: '2026-02-10', votos: votosBase }],
+      [urlMar]: [
+        { ...base, codigoSessaoVotacao: 8003, dataSessao: '2026-03-10', votos: votosBase },
+        { codigoSessaoVotacao: 9003, dataSessao: 20260310, informeLegislativo: { siglaColegiado: 'PLEN' } },
+      ],
+      [urlAbr]: [{ ...base, codigoSessaoVotacao: 8004, dataSessao: '2026-04-10', votos: votosBase }],
+    };
+
+    let ativas = 0;
+    let maxSimultaneas = 0;
+    const pendentes = new Map<string, () => void>();
+    const cliente = {
+      getJson(url: string) {
+        ativas += 1;
+        maxSimultaneas = Math.max(maxSimultaneas, ativas);
+        return new Promise<unknown>((resolve, reject) => {
+          pendentes.set(url, () => {
+            pendentes.delete(url);
+            ativas -= 1;
+            if (!Object.hasOwn(respostas, url)) {
+              reject(new Error(`URL inesperada: ${url}`));
+              return;
+            }
+            resolve(structuredClone(respostas[url]));
+          });
+        });
+      },
+    };
+
+    const promessa = coletarSenado(cliente, '2026-01-01', '2026-04-30', 2);
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Deve rodar 2 janelas ao mesmo tempo (regressão: falha se cair para 1).
+    expect(pendentes.size).toBe(2);
+    expect([...pendentes.keys()]).toEqual([urlJan, urlFev]);
+
+    // Resolve em ordem reversa para garantir que a saída segue a ordem das janelas.
+    while (pendentes.size > 0) {
+      const ultima = [...pendentes.keys()].at(-1);
+      if (ultima) pendentes.get(ultima)?.();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+
+    const coleta = await promessa;
+    expect(maxSimultaneas).toBe(2);
+    expect(coleta.votacoes.map((v) => v.id)).toEqual(['senado:8001', 'senado:8002', 'senado:8003', 'senado:8004']);
+    expect(coleta.avisos.filter((a) => a.tipo === 'formato_inesperado').map((a) => a.votacaoId)).toEqual([
+      'senado:9001',
+      'senado:9003',
+    ]);
+  });
+
+  it('com concorrência 1, serializa as janelas mensais', async () => {
+    const base = primeiraVotacao();
+    const cliente = clienteFalso(
+      {
+        [urlVotacoesSenado('2026-01-01', '2026-01-31')]: [{ ...base, codigoSessaoVotacao: 8101, dataSessao: '2026-01-10' }],
+        [urlVotacoesSenado('2026-02-01', '2026-02-28')]: [{ ...base, codigoSessaoVotacao: 8102, dataSessao: '2026-02-10' }],
+      },
+      5,
+    );
+    const coleta = await coletarSenado(cliente, '2026-01-01', '2026-02-28', 1);
+    expect(coleta.votacoes.map((v) => v.id)).toEqual(['senado:8101', 'senado:8102']);
+    expect(cliente.maxSimultaneas).toBe(1);
   });
 });

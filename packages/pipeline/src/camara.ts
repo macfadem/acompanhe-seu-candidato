@@ -227,19 +227,33 @@ export async function listarVotacoesPlenarioCamara(
   cliente: ClienteHttp,
   de: string,
   ate: string,
+  concorrencia: number | ReturnType<typeof limitador> = 3,
 ): Promise<VotacaoItemCamara[]> {
-  const itens = new Map<string, VotacaoItemCamara>();
-  for (const janela of janelasMensais(de, ate)) {
-    let url: string | null = urlListaVotacoesCamara(janela.de, janela.ate);
-    for (let pagina = 1; url; pagina++) {
-      if (pagina > LIMITE_PAGINAS) throw new Error(`Paginação não terminou em ${url}`);
-      const resposta = validar(RespostaListaCamara, await cliente.getJson(url), `lista de votações da Câmara (${url})`);
-      for (const item of resposta.dados) {
-        // O filtro idOrgao já traz só o plenário; este é um cinto de segurança.
-        if (item.siglaOrgao === 'PLEN') itens.set(item.id, item);
+  const limitar = typeof concorrencia === 'number' ? limitador(concorrencia) : concorrencia;
+  const porJanela = await Promise.all(
+    janelasMensais(de, ate).map(async (janela) => {
+      const encontrados: VotacaoItemCamara[] = [];
+      let url: string | null = urlListaVotacoesCamara(janela.de, janela.ate);
+      for (let pagina = 1; url; pagina++) {
+        if (pagina > LIMITE_PAGINAS) throw new Error(`Paginação não terminou em ${url}`);
+        const urlPagina = url;
+        const resposta = validar(
+          RespostaListaCamara,
+          await limitar(() => cliente.getJson(urlPagina)),
+          `lista de votações da Câmara (${urlPagina})`,
+        );
+        for (const item of resposta.dados) {
+          // O filtro idOrgao já traz só o plenário; este é um cinto de segurança.
+          if (item.siglaOrgao === 'PLEN') encontrados.push(item);
+        }
+        url = proximaPagina(resposta.links);
       }
-      url = proximaPagina(resposta.links);
-    }
+      return encontrados;
+    }),
+  );
+  const itens = new Map<string, VotacaoItemCamara>();
+  for (const janelaItens of porJanela) {
+    for (const item of janelaItens) itens.set(item.id, item);
   }
   return [...itens.values()];
 }
@@ -295,8 +309,8 @@ async function coletarVotacaoCamara(
  * Votação sem votos individuais = simbólica (normal: a maioria das votações é simbólica).
  */
 export async function coletarCamara(cliente: ClienteHttp, de: string, ate: string, concorrencia = 3): Promise<Coleta> {
-  const itens = await listarVotacoesPlenarioCamara(cliente, de, ate);
   const limitar = limitador(concorrencia);
+  const itens = await listarVotacoesPlenarioCamara(cliente, de, ate, limitar);
   const partes = await Promise.all(itens.map((item) => coletarVotacaoCamara(cliente, item, limitar)));
   return juntarColetas(...partes);
 }
