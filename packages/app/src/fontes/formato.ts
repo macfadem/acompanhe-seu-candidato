@@ -10,9 +10,13 @@ import {
   VotacaoArquivo,
 } from '@acompanhe/pipeline/arquivo-coleta';
 
-export const link = z
-  .string('link precisa ser http(s)')
-  .refine((v) => /^https?:\/\//i.test(v) && URL.canParse(v), 'link precisa ser http(s)');
+const RE_LINK_HTTP = /^https?:\/\//i;
+
+export function ehLinkHttp(v: string): boolean {
+  return RE_LINK_HTTP.test(v) && URL.canParse(v);
+}
+
+export const link = z.string('link precisa ser http(s)').refine(ehLinkHttp, 'link precisa ser http(s)');
 
 const VotacaoLida = VotacaoArquivo.safeExtend({
   proposicao: ProposicaoArquivo.extend({ url: link.nullable() }).nullable(),

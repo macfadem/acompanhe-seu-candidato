@@ -15,12 +15,15 @@ import {
   LinhaVotacao,
   LinhaVoto,
   parlamentarDaLinha,
+  parlamentaresDasLinhas,
   votacaoDaLinha,
+  votacoesDasLinhas,
   votoDaLinha,
+  votosDasLinhas,
 } from '@acompanhe/pipeline/linhas';
 import { z } from 'zod';
 import { compararMaisRecentePrimeiro, criarFonteDaColeta } from './coleta';
-import { link, type ColetaLida } from './formato';
+import { ehLinkHttp, link, type ColetaLida } from './formato';
 import type {
   DetalheDaVotacao,
   FonteDeDados,
@@ -199,8 +202,11 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   async function carregar(): Promise<Carregado> {
     const [brutosP, brutosV] = await Promise.all([lerTabela('parlamentar', '', 'id'), lerTabela('votacao', '', 'id')]);
     const coleta: ColetaLida = {
-      parlamentares: lerLinhas(linhasParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha),
-      votacoes: lerLinhas(linhasVotacao, 'votacao', brutosV).map(votacaoDaLinha),
+      parlamentares:
+        parlamentaresDasLinhas(brutosP) ?? lerLinhas(linhasParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha),
+      votacoes:
+        votacoesDasLinhas(brutosV, { validarLink: ehLinkHttp }) ??
+        lerLinhas(linhasVotacao, 'votacao', brutosV).map(votacaoDaLinha),
       votos: [],
     };
     return {
@@ -261,7 +267,7 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   async function votosDo(coluna: 'parlamentar_id' | 'votacao_id', id: string): Promise<Voto[]> {
     const ordem = coluna === 'parlamentar_id' ? 'votacao_id' : 'parlamentar_id';
     const brutos = await lerTabela('voto', `&${coluna}=eq.${encodeURIComponent(id)}`, ordem);
-    return lerLinhas(linhasVoto, 'voto', brutos).map(votoDaLinha);
+    return votosDasLinhas(brutos) ?? lerLinhas(linhasVoto, 'voto', brutos).map(votoDaLinha);
   }
 
   return {

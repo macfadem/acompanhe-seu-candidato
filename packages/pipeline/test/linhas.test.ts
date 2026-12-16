@@ -1,5 +1,6 @@
 import { type PGlite, types } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { ArquivoColetaCompleto } from '../src/arquivo-coleta.js';
 import {
   COLUNAS,
@@ -8,10 +9,13 @@ import {
   LinhaVoto,
   paraLinhasBanco,
   parlamentarDaLinha,
+  parlamentaresDasLinhas,
   votacaoDaLinha,
+  votacoesDasLinhas,
   votoDaLinha,
+  votosDasLinhas,
 } from '../src/linhas.js';
-import type { Coleta } from '../src/tipos.js';
+import { CATEGORIAS_VOTO, type Coleta } from '../src/tipos.js';
 import { bancoEmMemoria, coletaSenado } from './banco-apoio.js';
 
 const PARSERS_POSTGREST = {
@@ -321,6 +325,225 @@ describe('round-trip completo: domínio → paraLinhasBanco → PGlite → SELEC
       );
     } finally {
       await db.exec('reset role');
+    }
+  });
+});
+
+describe('paridade entre validadores de passagem única e esquemas Zod', () => {
+  const validarLinkHttp = (v: string) => /^https?:\/\//i.test(v) && URL.canParse(v);
+  const linkSchema = z.string('link precisa ser http(s)').refine(validarLinkHttp, 'link precisa ser http(s)');
+  const LinhaVotacaoComLink = LinhaVotacao.safeExtend({
+    proposicao_url: linkSchema.nullable(),
+    url_fonte: linkSchema,
+  });
+
+  it('parlamentaresDasLinhas concorda com LinhaParlamentar + parlamentarDaLinha em casos válidos e inválidos', () => {
+    const validos: unknown[] = [
+      linhaParlamentarValida,
+      { ...linhaParlamentarValida, id: 'senado:5672', casa: 'senado', id_casa: '5672', partido: null, uf: null },
+      { ...linhaParlamentarValida, partido: '', extra_ignorado: 123 },
+    ];
+
+    for (const linha of validos) {
+      const zod = LinhaParlamentar.safeParse(linha);
+      expect(zod.success).toBe(true);
+      const rapido = parlamentaresDasLinhas([linha]);
+      expect(rapido).toEqual([parlamentarDaLinha(zod.data!)]);
+    }
+
+    expect(parlamentaresDasLinhas([])).toEqual([]);
+    expect(parlamentaresDasLinhas(validos)).toEqual(validos.map((l) => parlamentarDaLinha(LinhaParlamentar.parse(l))));
+
+    const invalidos: Array<[string, unknown]> = [
+      ['null', null],
+      ['undefined', undefined],
+      ['string', 'camara:101'],
+      ['array', []],
+      ['id vazio', { ...linhaParlamentarValida, id: '' }],
+      ['id não string', { ...linhaParlamentarValida, id: 101 }],
+      ['casa inválida', { ...linhaParlamentarValida, casa: 'assembleia', id: 'assembleia:101' }],
+      ['id_casa vazio', { ...linhaParlamentarValida, id_casa: '', id: 'camara:' }],
+      ['id_casa não string', { ...linhaParlamentarValida, id_casa: 101 }],
+      ['id divergente (prefixo)', { ...linhaParlamentarValida, id: 'senado:101' }],
+      ['id divergente (sufixo)', { ...linhaParlamentarValida, id: 'camara:999' }],
+      ['id sem dois pontos', { ...linhaParlamentarValida, id: 'camara101' }],
+      ['nome vazio', { ...linhaParlamentarValida, nome: '' }],
+      ['nome não string', { ...linhaParlamentarValida, nome: null }],
+      ['partido não string nem null', { ...linhaParlamentarValida, partido: 42 }],
+      ['partido undefined', { ...linhaParlamentarValida, partido: undefined }],
+      ['uf minúscula', { ...linhaParlamentarValida, uf: 'sp' }],
+      ['uf extensa', { ...linhaParlamentarValida, uf: 'SAO PAULO' }],
+      ['uf número', { ...linhaParlamentarValida, uf: 12 }],
+      ['referencia_data inválida', { ...linhaParlamentarValida, referencia_data: '15/06/2026' }],
+      ['referencia_data curta', { ...linhaParlamentarValida, referencia_data: '2026-06' }],
+      ['referencia_data não string', { ...linhaParlamentarValida, referencia_data: null }],
+    ];
+
+    for (const [rotulo, linha] of invalidos) {
+      expect(LinhaParlamentar.safeParse(linha).success, `Zod: ${rotulo}`).toBe(false);
+      expect(parlamentaresDasLinhas([linha]), `rápido: ${rotulo}`).toBeNull();
+      expect(parlamentaresDasLinhas([linhaParlamentarValida, linha]), `rápido[1]: ${rotulo}`).toBeNull();
+    }
+  });
+
+  it('votacoesDasLinhas concorda com LinhaVotacao + votacaoDaLinha em casos válidos e inválidos (com e sem validarLink)', () => {
+    const validos: unknown[] = [
+      linhaVotacaoValida,
+      {
+        ...linhaVotacaoValida,
+        id: 'senado:7092',
+        casa: 'senado',
+        id_casa: '7092',
+        data_hora: null,
+        orgao: '',
+        descricao: '',
+        resultado: 'rejeitada',
+        secreta: true,
+        nominal: true,
+        proposicao_sigla: null,
+        proposicao_numero: null,
+        proposicao_ano: null,
+        proposicao_ementa: null,
+        proposicao_id_casa: null,
+        proposicao_url: null,
+        placar_sim: null,
+        placar_nao: null,
+        placar_abstencao: null,
+      },
+      {
+        ...linhaVotacaoValida,
+        resultado: 'indefinido',
+        nominal: false,
+        secreta: false,
+        proposicao_sigla: 'PL',
+        proposicao_numero: null,
+        placar_sim: 0,
+        placar_nao: null,
+        placar_abstencao: 0,
+      },
+      {
+        ...linhaVotacaoValida,
+        proposicao_ano: -10,
+        placar_sim: 0,
+        placar_nao: Number.MAX_SAFE_INTEGER,
+        placar_abstencao: 0,
+        extra_ignorado: true,
+      },
+    ];
+
+    for (const linha of validos) {
+      const zod = LinhaVotacao.safeParse(linha);
+      expect(zod.success).toBe(true);
+      expect(votacoesDasLinhas([linha])).toEqual([votacaoDaLinha(zod.data!)]);
+      expect(votacoesDasLinhas([linha], { validarLink: validarLinkHttp })).toEqual([votacaoDaLinha(zod.data!)]);
+    }
+
+    expect(votacoesDasLinhas([])).toEqual([]);
+    expect(votacoesDasLinhas(validos)).toEqual(validos.map((l) => votacaoDaLinha(LinhaVotacao.parse(l))));
+
+    const invalidosBase: Array<[string, unknown]> = [
+      ['null', null],
+      ['undefined', undefined],
+      ['número', 42],
+      ['array', []],
+      ['id vazio', { ...linhaVotacaoValida, id: '' }],
+      ['casa inválida', { ...linhaVotacaoValida, casa: 'congresso', id: 'congresso:500-1' }],
+      ['id_casa vazio', { ...linhaVotacaoValida, id_casa: '', id: 'camara:' }],
+      ['id divergente', { ...linhaVotacaoValida, id: 'senado:500-1' }],
+      ['data inválida', { ...linhaVotacaoValida, data: '2026-06' }],
+      ['data_hora número', { ...linhaVotacaoValida, data_hora: 123 }],
+      ['orgao null', { ...linhaVotacaoValida, orgao: null }],
+      ['descricao null', { ...linhaVotacaoValida, descricao: null }],
+      ['resultado inválido', { ...linhaVotacaoValida, resultado: 'desconhecido' }],
+      ['secreta string', { ...linhaVotacaoValida, secreta: 'false' }],
+      ['nominal number', { ...linhaVotacaoValida, nominal: 1 }],
+      ['proposicao_sigla número', { ...linhaVotacaoValida, proposicao_sigla: 1 }],
+      ['proposicao_numero número', { ...linhaVotacaoValida, proposicao_numero: 100 }],
+      ['proposicao_ano float', { ...linhaVotacaoValida, proposicao_ano: 2026.5 }],
+      ['proposicao_ano unsafe int', { ...linhaVotacaoValida, proposicao_ano: Number.MAX_SAFE_INTEGER + 1 }],
+      ['proposicao_ano NaN', { ...linhaVotacaoValida, proposicao_ano: Number.NaN }],
+      ['proposicao_ementa número', { ...linhaVotacaoValida, proposicao_ementa: 99 }],
+      ['proposicao_id_casa número', { ...linhaVotacaoValida, proposicao_id_casa: 999 }],
+      ['proposicao_url número', { ...linhaVotacaoValida, proposicao_url: 999 }],
+      ['placar_sim negativo', { ...linhaVotacaoValida, placar_sim: -1 }],
+      ['placar_nao float', { ...linhaVotacaoValida, placar_nao: 1.5 }],
+      ['placar_abstencao Infinity', { ...linhaVotacaoValida, placar_abstencao: Number.POSITIVE_INFINITY }],
+      ['placar_sim unsafe int', { ...linhaVotacaoValida, placar_sim: Number.MAX_SAFE_INTEGER + 1 }],
+      ['nominal aberta sem placar_sim', { ...linhaVotacaoValida, placar_sim: null }],
+      ['nominal aberta sem placar_nao', { ...linhaVotacaoValida, placar_nao: null }],
+      ['nominal aberta sem placar_abstencao', { ...linhaVotacaoValida, placar_abstencao: null }],
+      ['url_fonte null', { ...linhaVotacaoValida, url_fonte: null }],
+      ['url_api null', { ...linhaVotacaoValida, url_api: null }],
+    ];
+
+    for (const [rotulo, linha] of invalidosBase) {
+      expect(LinhaVotacao.safeParse(linha).success, `Zod: ${rotulo}`).toBe(false);
+      expect(votacoesDasLinhas([linha]), `rápido: ${rotulo}`).toBeNull();
+      expect(votacoesDasLinhas([linhaVotacaoValida, linha]), `rápido[1]: ${rotulo}`).toBeNull();
+    }
+
+    const invalidosLink: Array<[string, unknown]> = [
+      ['url_fonte javascript:', { ...linhaVotacaoValida, url_fonte: 'javascript:alert(1)' }],
+      ['url_fonte malformada', { ...linhaVotacaoValida, url_fonte: 'https://[invalido' }],
+      ['proposicao_url javascript:', { ...linhaVotacaoValida, proposicao_url: 'javascript:alert(1)' }],
+      [
+        'proposicao_url inválida mesmo com proposicao_sigla null',
+        { ...linhaVotacaoValida, proposicao_sigla: null, proposicao_numero: null, proposicao_url: 'ftp://exemplo.gov.br' },
+      ],
+    ];
+
+    for (const [rotulo, linha] of invalidosLink) {
+      expect(LinhaVotacao.safeParse(linha).success, `LinhaVotacao sem link: ${rotulo}`).toBe(true);
+      expect(votacoesDasLinhas([linha]), `rápido sem link: ${rotulo}`).not.toBeNull();
+      expect(LinhaVotacaoComLink.safeParse(linha).success, `LinhaVotacaoComLink: ${rotulo}`).toBe(false);
+      expect(votacoesDasLinhas([linha], { validarLink: validarLinkHttp }), `rápido com link: ${rotulo}`).toBeNull();
+    }
+  });
+
+  it('votosDasLinhas concorda com LinhaVoto + votoDaLinha em casos válidos e inválidos', () => {
+    const validos: unknown[] = [
+      ...CATEGORIAS_VOTO.map((categoria) => ({ ...linhaVotoValido, categoria })),
+      {
+        ...linhaVotoValido,
+        valor_original: null,
+        motivo: null,
+        partido: null,
+        uf: null,
+        extra_ignorado: 'ok',
+      },
+    ];
+
+    for (const linha of validos) {
+      const zod = LinhaVoto.safeParse(linha);
+      expect(zod.success).toBe(true);
+      expect(votosDasLinhas([linha])).toEqual([votoDaLinha(zod.data!)]);
+    }
+
+    expect(votosDasLinhas([])).toEqual([]);
+    expect(votosDasLinhas(validos)).toEqual(validos.map((l) => votoDaLinha(LinhaVoto.parse(l))));
+
+    const invalidos: Array<[string, unknown]> = [
+      ['null', null],
+      ['undefined', undefined],
+      ['array', []],
+      ['votacao_id vazio', { ...linhaVotoValido, votacao_id: '' }],
+      ['votacao_id número', { ...linhaVotoValido, votacao_id: 1 }],
+      ['parlamentar_id vazio', { ...linhaVotoValido, parlamentar_id: '' }],
+      ['parlamentar_id null', { ...linhaVotoValido, parlamentar_id: null }],
+      ['categoria inválida', { ...linhaVotoValido, categoria: 'talvez' }],
+      ['categoria número', { ...linhaVotoValido, categoria: 0 }],
+      ['valor_original número', { ...linhaVotoValido, valor_original: 1 }],
+      ['motivo boolean', { ...linhaVotoValido, motivo: false }],
+      ['partido objeto', { ...linhaVotoValido, partido: {} }],
+      ['uf minúscula', { ...linhaVotoValido, uf: 'sp' }],
+      ['uf extensa', { ...linhaVotoValido, uf: 'SAO PAULO' }],
+      ['uf número', { ...linhaVotoValido, uf: 35 }],
+    ];
+
+    for (const [rotulo, linha] of invalidos) {
+      expect(LinhaVoto.safeParse(linha).success, `Zod: ${rotulo}`).toBe(false);
+      expect(votosDasLinhas([linha]), `rápido: ${rotulo}`).toBeNull();
+      expect(votosDasLinhas([linhaVotoValido, linha]), `rápido[1]: ${rotulo}`).toBeNull();
     }
   });
 });

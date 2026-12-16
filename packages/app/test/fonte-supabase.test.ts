@@ -574,6 +574,75 @@ describe('fonte do Supabase: memória e falhas', () => {
       /votacao\[0\] fora do formato — placar_nao/,
     );
   });
+
+  it('delega ao Zod quando há linha inválida em voto ou em índice posterior, preservando índice e campo', async () => {
+    const parlamentarValido = {
+      id: 'camara:1',
+      casa: 'camara',
+      id_casa: '1',
+      nome: 'Ana',
+      partido: 'PEX',
+      uf: 'MG',
+      referencia_data: '2026-10-28',
+    };
+    const votacaoValida = {
+      id: 'camara:10-1',
+      casa: 'camara',
+      id_casa: '10-1',
+      data: '2026-10-28',
+      data_hora: '2026-10-28T15:00:00',
+      orgao: 'PLEN',
+      descricao: 'Aprovado o PL 1.',
+      resultado: 'aprovada',
+      secreta: false,
+      nominal: true,
+      proposicao_sigla: 'PL',
+      proposicao_numero: '1',
+      proposicao_ano: 2026,
+      proposicao_ementa: 'Teste.',
+      proposicao_id_casa: '1',
+      proposicao_url: 'https://dadosabertos.camara.leg.br/proposicoes/1',
+      placar_sim: 10,
+      placar_nao: 5,
+      placar_abstencao: 0,
+      url_fonte: 'https://dadosabertos.camara.leg.br/votacoes/10-1',
+      url_api: 'https://dadosabertos.camara.leg.br/api/v2/votacoes/10-1',
+    };
+    const votoValido = {
+      votacao_id: 'camara:10-1',
+      parlamentar_id: 'camara:1',
+      categoria: 'sim',
+      valor_original: 'Sim',
+      motivo: null,
+      partido: 'PEX',
+      uf: 'MG',
+    };
+
+    const comTabelas = (parlamentares: unknown[], votacoes: unknown[], votos: unknown[] = []) => {
+      const fetchMock = (async (entrada: string | URL | Request) => {
+        const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+        const corpo = tabela === 'parlamentar' ? parlamentares : tabela === 'votacao' ? votacoes : votos;
+        return new Response(JSON.stringify(corpo), { status: 200 });
+      }) as typeof fetch;
+      return criarFonteDoSupabase(config, { fetch: fetchMock });
+    };
+
+    await expect(
+      comTabelas([parlamentarValido, { ...parlamentarValido, id: 'senado:1' }], [votacaoValida]).listarParlamentares(),
+    ).rejects.toThrow(/parlamentar\[1\] fora do formato — id: id deve ser "camara:1"/);
+
+    await expect(
+      comTabelas([parlamentarValido], [votacaoValida, { ...votacaoValida, placar_abstencao: null }]).listarVotacoes(),
+    ).rejects.toThrow(/votacao\[1\] fora do formato — placar_abstencao: votação nominal aberta exige placar_abstencao/);
+
+    await expect(
+      comTabelas([parlamentarValido], [votacaoValida], [votoValido, { ...votoValido, categoria: 'invalida' }]).votosDoParlamentar('camara:1'),
+    ).rejects.toThrow(/voto\[1\] fora do formato — categoria/);
+
+    await expect(
+      comTabelas([parlamentarValido], [votacaoValida], [{ ...votoValido, uf: 'mg' }]).votosDoParlamentar('camara:1'),
+    ).rejects.toThrow(/voto\[0\] fora do formato — uf: UF deve ter 2 letras maiúsculas/);
+  });
 });
 
 describe('configuração: a chave secreta nunca entra', () => {
