@@ -10,6 +10,7 @@
  *
  * Fonte: TSE — Portal de Dados Abertos (CC-BY).
  */
+import { z } from 'zod';
 import { validarAnoEleicao } from '../ciclo.js';
 import { celulaMarkdown, escaparMarkdown } from '../github.js';
 import { ErroFormato } from '../validar.js';
@@ -81,6 +82,26 @@ export interface CandidatoTse {
   /** AAAA-MM-DDTHH:mm:ss (Brasília), da geração do arquivo. */
   geradoEmTse: string;
 }
+
+export const ArquivoCandidatos = z.object({
+  ano: z.number().int(),
+  candidatos: z.array(
+    z.object({
+      sqCandidato: z.string().regex(/^\d+$/),
+      ano: z.number().int(),
+      cargo: z.enum(['deputado_federal', 'senador']),
+      uf: z.string().regex(/^[A-Z]{2}$/),
+      numero: z.number().int(),
+      nomeUrna: z.string().min(1),
+      nomeCivil: z.string().min(1),
+      partido: z.string().min(1),
+      federacao: z.string().nullable(),
+      cdSituacaoTotalizacao: z.number().int().nullable(),
+      situacaoTotalizacao: z.string().nullable(),
+      geradoEmTse: z.string(),
+    }),
+  ),
+});
 
 export type TipoAvisoTse =
   | 'linha_invalida'
