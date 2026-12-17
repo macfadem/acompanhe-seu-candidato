@@ -69,6 +69,7 @@ body {
   font-size: 1.0625rem;
   line-height: 1.55;
   font-kerning: normal;
+  overflow-wrap: break-word;
 }
 
 h1,
@@ -244,7 +245,7 @@ code {
 
 .nomes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
   gap: 0 var(--espaco-5);
   margin: 0;
   padding: 0;
@@ -253,6 +254,7 @@ code {
 
 .nomes li {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--espaco-3);
@@ -267,7 +269,6 @@ code {
 .sigla {
   color: var(--apagado);
   font-size: var(--texto-p);
-  white-space: nowrap;
 }
 
 /* Página do parlamentar ----------------------------------------------------- */

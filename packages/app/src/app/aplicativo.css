@@ -13,9 +13,10 @@
 
 .topo .faixa {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--espaco-4);
+  gap: var(--espaco-2) var(--espaco-4);
 }
 
 .abas {
@@ -28,12 +29,18 @@
 }
 
 .abas ul {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-around;
   max-width: var(--largura);
   margin: 0 auto;
   padding: 0;
   list-style: none;
+}
+
+.abas li {
+  flex: 1 0 auto;
+  min-width: 0;
 }
 
 .abas a {
@@ -42,11 +49,18 @@
   align-items: center;
   justify-content: center;
   gap: 0.15rem;
-  min-height: var(--altura-abas);
+  min-height: 2.75rem;
+  padding: 0.35rem 0.4rem;
   color: var(--apagado);
   font-size: 0.72rem;
+  text-align: center;
   text-decoration: none;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.abas a:focus-visible {
+  outline-offset: -3px;
 }
 
 .abas a[aria-current='page'] {
@@ -56,11 +70,11 @@
 }
 
 html {
-  scroll-padding-bottom: calc(var(--altura-abas) + env(safe-area-inset-bottom) + 1rem);
+  scroll-padding-bottom: calc(var(--altura-abas) * 2 + env(safe-area-inset-bottom) + 1rem);
 }
 
 body {
-  padding-bottom: calc(var(--altura-abas) + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--altura-abas) * 2 + env(safe-area-inset-bottom));
 }
 
 @media (min-width: 48rem) {
@@ -77,15 +91,20 @@ body {
 
   .abas ul {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--espaco-4);
     margin: 0;
+  }
+
+  .abas li {
+    flex: 0 1 auto;
   }
 
   .abas a {
     flex-direction: row;
     gap: 0.4rem;
     min-height: 0;
-    padding-block: 0.35rem;
+    padding: 0.35rem 0;
     font-size: var(--texto-p);
   }
 
@@ -161,7 +180,6 @@ cite {
   color: var(--apagado);
   font-size: var(--texto-p);
   font-style: normal;
-  white-space: nowrap;
 }
 
 .botao,
@@ -170,28 +188,30 @@ cite {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
   min-height: 2.75rem;
-  padding: 0 1.1rem;
+  padding: 0.4rem 1.1rem;
   border: 2px solid var(--tinta);
   border-radius: 0.3rem;
   background: var(--tinta);
   color: var(--folha);
   font: inherit;
   font-weight: 700;
+  text-align: center;
   text-decoration: none;
   cursor: pointer;
 }
 
 .botao-leve {
   min-height: 2.25rem;
-  padding: 0 0.7rem;
+  padding: 0.35rem 0.7rem;
   background: none;
   border-width: 1px;
   border-color: var(--apagado);
   color: var(--tinta);
   font-size: var(--texto-p);
   font-weight: 600;
-  white-space: nowrap;
+  text-align: center;
 }
 
 .botao:hover,
@@ -224,11 +244,12 @@ cite {
 
 .busca-linha {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--espaco-2);
 }
 
 .busca input[type='search'] {
-  flex: 1;
+  flex: 999 1 min(12rem, 100%);
   min-width: 0;
   min-height: 3rem;
   padding: 0 0.9rem;
@@ -237,6 +258,10 @@ cite {
   background: var(--folha);
   color: var(--tinta);
   font: inherit;
+}
+
+.busca-linha button {
+  flex: 1 0 auto;
 }
 
 .busca input[type='search'][aria-invalid='true'] {
@@ -306,7 +331,7 @@ cite {
    Cada casa desenha o próprio fio à direita e embaixo; o painel, o de cima e o da esquerda. */
 .ufs {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(6.5rem, 100%), 1fr));
   margin: var(--espaco-3) 0 0;
   padding: 0;
   border-top: 1px solid var(--linha);
@@ -317,11 +342,13 @@ cite {
 .ufs a {
   display: grid;
   align-content: start;
+  min-width: 0;
   height: 100%;
   padding: var(--espaco-3) 0.7rem;
   background: var(--folha);
   box-shadow: inset -1px -1px 0 var(--linha);
   text-decoration: none;
+  overflow-wrap: break-word;
 }
 
 .ufs strong {
@@ -357,7 +384,7 @@ cite {
 
 @media (min-width: 48rem) {
   .ufs {
-    grid-template-columns: repeat(7, 1fr);
+    grid-template-columns: repeat(auto-fill, minmax(min(8rem, 100%), 1fr));
   }
 }
 
@@ -385,7 +412,7 @@ cite {
 
 .cartoes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
   gap: var(--espaco-2);
   margin: 0;
   padding: 0;
@@ -394,6 +421,7 @@ cite {
 
 .cartao {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--espaco-3);
   padding: var(--espaco-3);
@@ -408,8 +436,9 @@ cite {
 
 .cartao-texto {
   display: grid;
-  flex: 1;
+  flex: 1 1 min(10rem, 100%);
   min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .cartao-nome {
@@ -426,8 +455,8 @@ cite {
 
 .cracha {
   position: relative;
-  display: grid;
-  grid-template-columns: auto 1fr;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--espaco-4);
   align-items: start;
   max-width: 44rem;
@@ -436,6 +465,11 @@ cite {
   border-radius: 0.8rem;
   background: linear-gradient(var(--carimbo) 0 2.6rem, var(--folha) 2.6rem);
   box-shadow: 0 1px 0 var(--linha), 0 12px 28px -18px rgb(29 26 51 / 0.45);
+}
+
+.cracha > div {
+  flex: 1 1 min(12rem, 100%);
+  min-width: 0;
 }
 
 .cracha::before {
@@ -475,12 +509,12 @@ cite {
 }
 
 .cracha .botao {
-  grid-column: 1 / -1;
+  flex: 1 0 100%;
 }
 
 @media (min-width: 40rem) {
   .cracha .botao {
-    justify-self: start;
+    flex: 0 1 auto;
   }
 }
 
@@ -548,7 +582,7 @@ cite {
 
 .grade-mes {
   display: grid;
-  grid-template-columns: 4.5rem 1fr;
+  grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr);
   align-items: center;
   gap: var(--espaco-2);
 }
@@ -729,8 +763,9 @@ a.quadrado:hover {
 
 .pauta h2 {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--espaco-3);
+  gap: var(--espaco-1) var(--espaco-3);
   margin: 0 0 var(--espaco-2);
   padding-bottom: var(--espaco-2);
   border-bottom: 2px solid var(--tinta);
@@ -850,16 +885,22 @@ a.quadrado:hover {
 .fatos > div {
   display: grid;
   gap: var(--espaco-1);
+  min-width: 0;
   padding-block: var(--espaco-3);
   border-top: 1px solid var(--linha);
+  overflow-wrap: break-word;
 }
 
 .fatos dt {
+  min-width: 0;
   font-weight: 700;
+  overflow-wrap: break-word;
 }
 
 .fatos dd {
+  min-width: 0;
   margin: 0;
+  overflow-wrap: break-word;
 }
 
 @media (min-width: 40rem) {
