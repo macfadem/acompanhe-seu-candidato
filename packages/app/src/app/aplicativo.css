@@ -963,6 +963,11 @@ a.quadrado:hover {
   font: inherit;
 }
 
+.campo input[aria-invalid='true'] {
+  border-width: 2px;
+  border-color: var(--carimbo);
+}
+
 .campo-acoes {
   display: flex;
   flex-wrap: wrap;

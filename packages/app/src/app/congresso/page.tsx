@@ -2,7 +2,13 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { fonteDeDados } from '@/fontes/escolher';
 import { plural } from '@/apresentacao/formatos';
-import { caminhoDoCongresso, lerFiltrosDoCongresso, temFiltro, TIPOS_PADRAO } from '@/apresentacao/votacoes';
+import {
+  caminhoDoCongresso,
+  erroDaBuscaDeVotacoes,
+  lerFiltrosDoCongresso,
+  temFiltro,
+  TIPOS_PADRAO,
+} from '@/apresentacao/votacoes';
 import { ContagemStatus } from '@/componentes/ContagemStatus';
 import { FiltrosDeVotacoes } from '@/componentes/FiltrosDeVotacoes';
 import { ListaDeVotacoes } from '@/componentes/ListaDeVotacoes';
@@ -21,8 +27,10 @@ const POR_PAGINA = 40;
 
 export default async function PaginaDoCongresso({ searchParams }: Props) {
   const filtros = lerFiltrosDoCongresso(await searchParams);
+  const erroBusca = erroDaBuscaDeVotacoes(filtros.busca);
+  const filtrosValidos = erroBusca ? { ...filtros, busca: '' } : filtros;
   const fonte = fonteDeDados();
-  const recorte = { casa: filtros.casa ?? undefined, tema: filtros.tema ?? undefined, busca: filtros.busca || undefined };
+  const recorte = { casa: filtros.casa ?? undefined, tema: filtros.tema ?? undefined, busca: filtrosValidos.busca || undefined };
   const tipos = filtros.mostrar === 'tudo' ? undefined : TIPOS_PADRAO;
 
   const [pagina, camara, senado] = await Promise.all([
@@ -70,7 +78,7 @@ export default async function PaginaDoCongresso({ searchParams }: Props) {
         ]}
       />
 
-      <FiltrosDeVotacoes filtros={filtros} />
+      <FiltrosDeVotacoes filtros={filtros} erroBusca={erroBusca} />
 
       <ContagemStatus>
         {pagina.total === 0
@@ -80,20 +88,20 @@ export default async function PaginaDoCongresso({ searchParams }: Props) {
           <>
             {plural(escondidas, 'pedido ou procedimento fica', 'pedidos e procedimentos ficam')} de fora (urgência, adiamento,
             retirada de pauta, redação final).{' '}
-            <Link href={caminhoDoCongresso({ ...filtros, mostrar: 'tudo', pagina: 1 })}>Mostrar tudo</Link>
+            <Link href={caminhoDoCongresso({ ...filtrosValidos, mostrar: 'tudo', pagina: 1 })}>Mostrar tudo</Link>
           </>
         ) : null}
       </ContagemStatus>
 
       {pagina.itens.length === 0 && pagina.total > 0 ? (
         <p className="vazio">
-          Esta página não existe mais. <Link href={caminhoDoCongresso({ ...filtros, pagina: 1 })}>Voltar à primeira</Link>
+          Esta página não existe mais. <Link href={caminhoDoCongresso({ ...filtrosValidos, pagina: 1 })}>Voltar à primeira</Link>
         </p>
       ) : (
         <ListaDeVotacoes votacoes={pagina.itens} />
       )}
 
-      <Paginacao pagina={filtros.pagina} paginas={paginas} caminho={(p) => caminhoDoCongresso({ ...filtros, pagina: p })} />
+      <Paginacao pagina={filtros.pagina} paginas={paginas} caminho={(p) => caminhoDoCongresso({ ...filtrosValidos, pagina: p })} />
 
       <p className="nota-fonte">
         Tipo e temas saem de regras de texto, as mesmas para todas as votações. <Link href="/sobre#classificacao">Veja as regras</Link>.

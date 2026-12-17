@@ -4,6 +4,8 @@ import {
   colunasDaVotacao,
   descreverPalavra,
   diaDaSemana,
+  ERRO_MINIMO_DA_BUSCA_DE_VOTACOES,
+  erroDaBuscaDeVotacoes,
   formaDaVotacao,
   horaDaVotacao,
   lerFiltrosDoCongresso,
@@ -84,10 +86,29 @@ describe('filtros do Congresso', () => {
     );
   });
 
-  it('sabe quando há filtro (a página não conta)', () => {
+  it('valida o tamanho mínimo da busca de votações contando letras e números normalizados', () => {
+    expect(erroDaBuscaDeVotacoes('')).toBeUndefined();
+    expect(erroDaBuscaDeVotacoes('   ')).toBeUndefined();
+    expect(erroDaBuscaDeVotacoes('a')).toBe(ERRO_MINIMO_DA_BUSCA_DE_VOTACOES);
+    expect(erroDaBuscaDeVotacoes('á')).toBe(ERRO_MINIMO_DA_BUSCA_DE_VOTACOES);
+    expect(erroDaBuscaDeVotacoes('!')).toBe(ERRO_MINIMO_DA_BUSCA_DE_VOTACOES);
+    expect(erroDaBuscaDeVotacoes('---')).toBe(ERRO_MINIMO_DA_BUSCA_DE_VOTACOES);
+    expect(erroDaBuscaDeVotacoes('a!')).toBe(ERRO_MINIMO_DA_BUSCA_DE_VOTACOES);
+    expect(erroDaBuscaDeVotacoes('pl')).toBeUndefined();
+    expect(erroDaBuscaDeVotacoes('10')).toBeUndefined();
+    expect(erroDaBuscaDeVotacoes('a b')).toBeUndefined();
+    expect(erroDaBuscaDeVotacoes('ãe')).toBeUndefined();
+  });
+
+  it('sabe quando há filtro (a página e busca curta inválida não contam)', () => {
     expect(temFiltro(lerFiltrosDoCongresso({ pagina: '4' }))).toBe(false);
+    expect(temFiltro(lerFiltrosDoCongresso({ q: 'a' }))).toBe(false);
+    expect(temFiltro(lerFiltrosDoCongresso({ q: '!' }))).toBe(false);
+    expect(temFiltro(lerFiltrosDoCongresso({ q: 'a!' }))).toBe(false);
+    expect(temFiltro(lerFiltrosDoCongresso({ q: 'pl' }))).toBe(true);
     expect(temFiltro(lerFiltrosDoCongresso({ mostrar: 'tudo' }))).toBe(true);
     expect(temFiltro(lerFiltrosDoCongresso({ q: 'escola' }))).toBe(true);
+    expect(temFiltro(lerFiltrosDoCongresso({ q: 'a', casa: 'camara' }))).toBe(true);
   });
 });
 
