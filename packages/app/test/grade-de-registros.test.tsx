@@ -5,16 +5,16 @@ import { describe, expect, it } from 'vitest';
 import { GradeDeRegistros } from '../src/componentes/GradeDeRegistros';
 import { votacao, voto } from './apoio';
 
-type LinkProps = ComponentProps<typeof Link>;
+type AnchorProps = ComponentProps<'a'>;
 
-function coletarLinks(no: ReactNode, acumulador: ReactElement<LinkProps>[] = []): ReactElement<LinkProps>[] {
+function coletarElementos(no: ReactNode, acumulador: ReactElement[] = []): ReactElement[] {
   if (Array.isArray(no)) {
-    for (const item of no) coletarLinks(item, acumulador);
+    for (const item of no) coletarElementos(item, acumulador);
     return acumulador;
   }
   if (!isValidElement<{ children?: ReactNode }>(no)) return acumulador;
-  if (no.type === Link) acumulador.push(no as ReactElement<LinkProps>);
-  if (no.props.children !== undefined) coletarLinks(no.props.children, acumulador);
+  acumulador.push(no);
+  if (no.props.children !== undefined) coletarElementos(no.props.children, acumulador);
   return acumulador;
 }
 
@@ -38,15 +38,17 @@ describe('GradeDeRegistros', () => {
     },
   ];
 
-  it('desabilita prefetch em todos os links de votação da grade', () => {
+  it('renderiza elementos <a> nativos sem next/link para cada votação da grade', () => {
     const arvore = GradeDeRegistros({ registros });
-    const links = coletarLinks(arvore);
+    const elementos = coletarElementos(arvore);
+    const linksNext = elementos.filter((el) => el.type === Link);
+    const componentesNaoNativos = elementos.filter((el) => typeof el.type !== 'string');
+    const ancoras = elementos.filter((el): el is ReactElement<AnchorProps> => el.type === 'a');
 
-    expect(links).toHaveLength(registros.length);
-    for (const link of links) {
-      expect(link.props.prefetch).toBe(false);
-    }
-    expect(links.map((link) => link.props.href)).toEqual(
+    expect(linksNext).toHaveLength(0);
+    expect(componentesNaoNativos).toHaveLength(0);
+    expect(ancoras).toHaveLength(registros.length);
+    expect(ancoras.map((ancora) => ancora.props.href)).toEqual(
       registros.map(({ votacao: v }) => `/votacao/${v.casa}/${v.idCasa}`),
     );
   });
