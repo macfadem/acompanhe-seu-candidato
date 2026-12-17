@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import PaginaDeBusca from '../src/app/busca/page';
@@ -150,12 +152,14 @@ describe('Escopo de status e marcos nas páginas', () => {
     );
     expect(comparacao).toContain('<section class="secao" aria-labelledby="titulo-campos">');
     expect(comparacao).toContain('<div class="rolagem" tabindex="0" role="group" aria-labelledby="titulo-campos">');
+    expect(comparacao).toContain('<caption class="sr-only">Os mesmos campos</caption>');
     expect(comparacao).toContain('<section class="secao" aria-labelledby="titulo-comum">');
     expect(comparacao).toContain('<div class="rolagem" tabindex="0" role="group" aria-labelledby="titulo-comum">');
+    expect(comparacao).toContain('<caption class="sr-only">Nas mesmas votações</caption>');
     expect(comparacao).not.toContain('role="region"');
   });
 
-  it('PaginaDoCongresso anuncia contagem em role="status" sem aninhar o link Mostrar tudo', async () => {
+  it('PaginaDoCongresso anuncia contagem em role="status" sem aninhar o link Mostrar tudo e expõe títulos h3 em artigos nomeados', async () => {
     const html = renderToStaticMarkup(await PaginaDoCongresso({ searchParams: Promise.resolve({}) }));
     const statusMatch = html.match(/<span role="status">([\s\S]*?)<\/span>/);
     expect(statusMatch).not.toBeNull();
@@ -163,11 +167,23 @@ describe('Escopo de status e marcos nas páginas', () => {
     expect(statusMatch![1]).toContain('ficam de fora');
     expect(statusMatch![1]).not.toContain('<a');
     expect(html).toContain('</span> <a href="/congresso?mostrar=tudo">Mostrar tudo</a></p>');
+    expect(html).toMatch(
+      /<article aria-labelledby="(votacao-[A-Za-z0-9-]+)">[\s\S]*?<h3 id="\1" class="pauta-titulo"><a href="\/votacao\//,
+    );
 
     const tudoHtml = renderToStaticMarkup(
       await PaginaDoCongresso({ searchParams: Promise.resolve({ mostrar: 'tudo' }) }),
     );
     expect(tudoHtml).toContain('<p class="contagem" role="status">');
     expect(tudoHtml).not.toContain('Mostrar tudo');
+  });
+});
+
+describe('Contraste de placeholder em globals.css', () => {
+  it('define ::placeholder com var(--apagado) e opacity: 1 para inputs e textareas', () => {
+    const css = readFileSync(resolve(import.meta.dirname, '../src/app/globals.css'), 'utf8');
+    expect(css).toMatch(
+      /input::placeholder,\s*textarea::placeholder\s*\{\s*color:\s*var\(--apagado\);\s*opacity:\s*1;\s*\}/,
+    );
   });
 });

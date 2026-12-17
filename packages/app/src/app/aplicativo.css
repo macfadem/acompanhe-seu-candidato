@@ -746,10 +746,13 @@ a.quadrado:hover {
 
 /* Só os itens da pauta: as etiquetas de tipo e tema também são <li> e não podem herdar isto. */
 .pauta > section > ul > li {
-  display: grid;
-  gap: var(--espaco-1);
   padding-block: var(--espaco-4);
   border-top: 1px solid var(--linha);
+}
+
+.pauta > section > ul > li > article {
+  display: grid;
+  gap: var(--espaco-1);
 }
 
 .pauta h2 + ul > li:first-child {
@@ -769,6 +772,7 @@ a.quadrado:hover {
 
 .pauta-titulo {
   justify-self: start;
+  margin: 0;
   font-size: 1.2rem;
   font-stretch: var(--larga);
   font-weight: 760;

@@ -23,26 +23,31 @@ export function ListaDeVotacoes({ votacoes }: { votacoes: readonly Votacao[] }) 
           </h2>
           <ul>
             {itens.map((v) => {
+              const idTitulo = `votacao-${v.id.replace(/[^A-Za-z0-9-]/g, '-')}`;
               const hora = horaDaVotacao(v);
               const forma = formaDaVotacao(v);
               const titulo = tituloDaVotacao(v);
               return (
                 <li key={v.id}>
-                  <p className="pauta-casa">
-                    {ROTULO_CASA[v.casa]}
-                    {hora ? `, ${hora}` : null}
-                  </p>
-                  <Etiquetas votacao={v} />
-                  <Link href={caminhoDaVotacao(v)} prefetch={false} className="pauta-titulo">
-                    {titulo}
-                  </Link>
-                  {v.proposicao?.ementa ? <p>{v.proposicao.ementa}</p> : null}
-                  {v.proposicao && v.descricao !== titulo ? <p className="pauta-votado">Em votação: {v.descricao}</p> : null}
-                  <p className="pauta-resultado">
-                    {ROTULO_RESULTADO[v.resultado]}
-                    {v.placar ? `: ${formatarPlacar(v.placar)}` : null}
-                    {forma ? ` (${forma})` : null}
-                  </p>
+                  <article aria-labelledby={idTitulo}>
+                    <p className="pauta-casa">
+                      {ROTULO_CASA[v.casa]}
+                      {hora ? `, ${hora}` : null}
+                    </p>
+                    <Etiquetas votacao={v} />
+                    <h3 id={idTitulo} className="pauta-titulo">
+                      <Link href={caminhoDaVotacao(v)} prefetch={false}>
+                        {titulo}
+                      </Link>
+                    </h3>
+                    {v.proposicao?.ementa ? <p>{v.proposicao.ementa}</p> : null}
+                    {v.proposicao && v.descricao !== titulo ? <p className="pauta-votado">Em votação: {v.descricao}</p> : null}
+                    <p className="pauta-resultado">
+                      {ROTULO_RESULTADO[v.resultado]}
+                      {v.placar ? `: ${formatarPlacar(v.placar)}` : null}
+                      {forma ? ` (${forma})` : null}
+                    </p>
+                  </article>
                 </li>
               );
             })}
