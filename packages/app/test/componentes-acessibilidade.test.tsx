@@ -67,6 +67,26 @@ describe('ContagemStatus', () => {
     expect(html).not.toContain('aria-live="assertive"');
     expect(html).not.toContain('role="alert"');
   });
+
+  it('aceita className personalizado mantendo role="status" no parágrafo quando não há ação', () => {
+    const html = renderToStaticMarkup(
+      <ContagemStatus className="vazio">Inclua pelo menos mais uma pessoa para comparar.</ContagemStatus>,
+    );
+    expect(html).toBe('<p class="vazio" role="status">Inclua pelo menos mais uma pessoa para comparar.</p>');
+  });
+
+  it('mantém a ação interativa fora do span com role="status"', () => {
+    const html = renderToStaticMarkup(
+      <ContagemStatus acao={<a href="/congresso?mostrar=tudo">Mostrar tudo</a>}>
+        14 votações. 3 pedidos e procedimentos ficam de fora.
+      </ContagemStatus>,
+    );
+    expect(html).toBe(
+      '<p class="contagem"><span role="status">14 votações. 3 pedidos e procedimentos ficam de fora.</span> <a href="/congresso?mostrar=tudo">Mostrar tudo</a></p>',
+    );
+    expect(html).not.toContain('aria-live="assertive"');
+    expect(html).not.toContain('role="alert"');
+  });
 });
 
 describe('VotosPorPartido com TabelaRolavel', () => {
@@ -109,7 +129,22 @@ describe('Escopo de status e marcos nas páginas', () => {
     expect(buscaVazia).not.toContain('aria-live="polite"');
     expect(buscaVazia).toContain('<p class="contagem" role="status">Ninguém encontrado para “zzzzzz”.</p>');
 
-    const deputados = (await fonteDeDados().listarParlamentares()).filter((x) => x.casa === 'camara').slice(0, 2);
+    const todosDeputados = (await fonteDeDados().listarParlamentares()).filter((x) => x.casa === 'camara');
+    const umSelecionado = renderToStaticMarkup(
+      await PaginaDeComparar({ searchParams: Promise.resolve({ p: todosDeputados[0]!.id }) }),
+    );
+    expect(umSelecionado).toContain(
+      '<p class="vazio" role="status">Inclua pelo menos mais uma pessoa para comparar.</p>',
+    );
+
+    const cincoSelecionados = renderToStaticMarkup(
+      await PaginaDeComparar({ searchParams: Promise.resolve({ p: todosDeputados.slice(0, 5).map((x) => x.id) }) }),
+    );
+    expect(cincoSelecionados).toContain(
+      '<p class="contagem" role="status">A comparação está cheia (5). Tire alguém para incluir outra pessoa.</p>',
+    );
+
+    const deputados = todosDeputados.slice(0, 2);
     const comparacao = renderToStaticMarkup(
       await PaginaDeComparar({ searchParams: Promise.resolve({ p: deputados.map((x) => x.id) }) }),
     );
@@ -120,8 +155,19 @@ describe('Escopo de status e marcos nas páginas', () => {
     expect(comparacao).not.toContain('role="region"');
   });
 
-  it('PaginaDoCongresso usa ContagemStatus para anunciar o total de votações', async () => {
+  it('PaginaDoCongresso anuncia contagem em role="status" sem aninhar o link Mostrar tudo', async () => {
     const html = renderToStaticMarkup(await PaginaDoCongresso({ searchParams: Promise.resolve({}) }));
-    expect(html).toContain('<p class="contagem" role="status">');
+    const statusMatch = html.match(/<span role="status">([\s\S]*?)<\/span>/);
+    expect(statusMatch).not.toBeNull();
+    expect(statusMatch![1]).toContain('votações.');
+    expect(statusMatch![1]).toContain('ficam de fora');
+    expect(statusMatch![1]).not.toContain('<a');
+    expect(html).toContain('</span> <a href="/congresso?mostrar=tudo">Mostrar tudo</a></p>');
+
+    const tudoHtml = renderToStaticMarkup(
+      await PaginaDoCongresso({ searchParams: Promise.resolve({ mostrar: 'tudo' }) }),
+    );
+    expect(tudoHtml).toContain('<p class="contagem" role="status">');
+    expect(tudoHtml).not.toContain('Mostrar tudo');
   });
 });

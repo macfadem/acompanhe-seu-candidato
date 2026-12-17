@@ -77,7 +77,9 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
       ) : null}
 
       {lotado ? (
-        <p className="contagem">A comparação está cheia ({MAXIMO_PARA_COMPARAR}). Tire alguém para incluir outra pessoa.</p>
+        <ContagemStatus>
+          A comparação está cheia ({MAXIMO_PARA_COMPARAR}). Tire alguém para incluir outra pessoa.
+        </ContagemStatus>
       ) : (
         <Busca
           acao="/comparar"
@@ -113,7 +115,9 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
         </section>
       ) : null}
 
-      {escolhidos.length === 1 ? <p className="vazio">Inclua pelo menos mais uma pessoa para comparar.</p> : null}
+      {escolhidos.length === 1 ? (
+        <ContagemStatus className="vazio">Inclua pelo menos mais uma pessoa para comparar.</ContagemStatus>
+      ) : null}
 
       {escolhidos.length >= 2 ? (
         <>

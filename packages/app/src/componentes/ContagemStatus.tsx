@@ -1,10 +1,26 @@
 import type { ReactNode } from 'react';
 
-/** Resumo curto de contagem de resultados anunciado como mensagem de status. */
-export function ContagemStatus({ children }: { children: ReactNode }) {
+/** Resumo curto de contagem ou aviso dinâmico anunciado como mensagem de status. */
+export function ContagemStatus({
+  children,
+  acao,
+  className = 'contagem',
+}: {
+  children: ReactNode;
+  acao?: ReactNode;
+  className?: string;
+}) {
+  if (!acao) {
+    return (
+      <p className={className} role="status">
+        {children}
+      </p>
+    );
+  }
+
   return (
-    <p className="contagem" role="status">
-      {children}
+    <p className={className}>
+      <span role="status">{children}</span> {acao}
     </p>
   );
 }
