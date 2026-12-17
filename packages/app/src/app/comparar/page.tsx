@@ -121,6 +121,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
             <h2 id="titulo-campos">Os mesmos campos</h2>
             <TabelaRolavel tituloId="titulo-campos">
               <table className="tabela">
+                <caption className="sr-only">Os mesmos campos</caption>
                 <thead>
                   <tr>
                     <td />
@@ -184,6 +185,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
                 </p>
                 <TabelaRolavel tituloId="titulo-comum">
                   <table className="tabela">
+                    <caption className="sr-only">Nas mesmas votações</caption>
                     <thead>
                       <tr>
                         <th scope="col">Votação</th>

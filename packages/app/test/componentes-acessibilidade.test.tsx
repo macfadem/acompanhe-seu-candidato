@@ -115,13 +115,16 @@ describe('Escopo de status e marcos nas páginas', () => {
     );
     expect(comparacao).toContain('<section class="secao" aria-labelledby="titulo-campos">');
     expect(comparacao).toContain('<div class="rolagem" tabindex="0" role="group" aria-labelledby="titulo-campos">');
+    expect(comparacao).toContain('<caption class="sr-only">Os mesmos campos</caption>');
     expect(comparacao).toContain('<section class="secao" aria-labelledby="titulo-comum">');
     expect(comparacao).toContain('<div class="rolagem" tabindex="0" role="group" aria-labelledby="titulo-comum">');
+    expect(comparacao).toContain('<caption class="sr-only">Nas mesmas votações</caption>');
     expect(comparacao).not.toContain('role="region"');
   });
 
-  it('PaginaDoCongresso usa ContagemStatus para anunciar o total de votações', async () => {
+  it('PaginaDoCongresso usa ContagemStatus para anunciar o total de votações e expõe títulos h3 em artigos nomeados', async () => {
     const html = renderToStaticMarkup(await PaginaDoCongresso({ searchParams: Promise.resolve({}) }));
     expect(html).toContain('<p class="contagem" role="status">');
+    expect(html).toMatch(/<article aria-labelledby="(votacao-[A-Za-z0-9-]+)">[\s\S]*?<h3 id="\1" class="pauta-titulo"><a href="\/votacao\//);
   });
 });

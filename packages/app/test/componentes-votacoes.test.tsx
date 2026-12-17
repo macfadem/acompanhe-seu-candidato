@@ -113,6 +113,8 @@ describe('ListaDeVotacoes', () => {
     );
     expect(html).toContain('02/12/2026');
     expect(html).toContain('quarta-feira');
+    expect(html).toContain('<article aria-labelledby="votacao-camara-5-2">');
+    expect(html).toContain('<h3 id="votacao-camara-5-2" class="pauta-titulo"><a href="/votacao/camara/5-2">PL 10/2026</a></h3>');
     expect(html).toContain('Câmara dos Deputados, 21:56');
     expect(html).toContain('Pedido ou procedimento');
     expect(html).toContain('Em votação: Aprovado o Requerimento de Urgência');
