@@ -1,6 +1,17 @@
 import { ErroRespostaGrande } from '@acompanhe/pipeline/http';
 import { paraLinhasBanco } from '@acompanhe/pipeline/linhas';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('@acompanhe/pipeline/classificacao', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@acompanhe/pipeline/classificacao')>();
+  return {
+    ...original,
+    tipoDaVotacao: vi.fn(original.tipoDaVotacao),
+    temasDaVotacao: vi.fn(original.temasDaVotacao),
+    normalizarTexto: vi.fn(original.normalizarTexto),
+  };
+});
+
+import * as classificacao from '@acompanhe/pipeline/classificacao';
 import { votosRecentesDosRegistros } from '../src/apresentacao/registros';
 import { criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
 import { fonteDeDados } from '../src/fontes/escolher';
@@ -80,6 +91,8 @@ describe('fonte do Supabase: o mesmo resultado da fonte do arquivo', () => {
       { tema: 'outros' },
       { busca: 'PL 9001' },
       { casa: 'camara', tipos: ['decisao'], busca: 'PL 9001' },
+      { casa: 'camara', tipos: ['decisao', 'autoridade'], busca: 'PL 9001', contarSemTipos: true },
+      { tipos: ['decisao', 'autoridade'], contarSemTipos: true },
       { limite: 3, deslocamento: 2 },
     ] as const) {
       expect(await supabase.listarVotacoes(filtro)).toEqual(await arquivo.listarVotacoes(filtro));
@@ -927,5 +940,86 @@ describe('paginação por cursor keyset em lerTabela', () => {
     await expect(rede.fetch(`${URL_DO_PROJETO}/rest/v1/parlamentar?select=id&order=id.asc&limit=25&offset=0`)).rejects.toThrow(
       /offset inesperado/,
     );
+  });
+});
+
+describe('reaproveitamento de cache derivado entre atualizações do Supabase', () => {
+  it('reaproveita tipo, temas e texto de busca para votações inalteradas e recalcula apenas alteradas ou novas', async () => {
+    const pl = (numero: string, ementa: string) => ({ sigla: 'PL', numero, ano: 2026, ementa, idCasa: null, url: null });
+    const vInalterada = votacao('camara:1-1', '2026-10-01', {
+      descricao: 'Aprovado o Projeto de Lei nº 10, de 2026.',
+      proposicao: pl('10', 'Cria vagas em escolas públicas.'),
+    });
+    const vEditadaAntes = votacao('camara:1-2', '2026-10-02', {
+      descricao: 'Aprovado o Projeto de Lei nº 20, de 2026.',
+      proposicao: pl('20', 'Dispõe sobre hospitais públicos.'),
+    });
+    const vEditadaDepois = votacao('camara:1-2', '2026-10-02', {
+      descricao: 'Aprovada a Redação Final.',
+      proposicao: pl('20', 'Dispõe sobre inteligência artificial.'),
+    });
+    const vRemovida = votacao('camara:1-3', '2026-10-03', {
+      descricao: 'Aprovado o Requerimento de Urgência.',
+      proposicao: pl('30', 'Altera normas de transporte rodoviário.'),
+    });
+    const vAdicionada = votacao('senado:2-1', '2026-10-04', {
+      descricao: 'Votação nominal do Projeto de Lei nº 40, de 2026.',
+      proposicao: pl('40', 'Dispõe sobre inteligência artificial e dados pessoais.'),
+    });
+
+    const baseV1 = coleta({ parlamentares: [parlamentar('camara:1', 'Ana')], votacoes: [vInalterada, vEditadaAntes, vRemovida] });
+    const baseV2 = coleta({ parlamentares: [parlamentar('camara:1', 'Ana')], votacoes: [vInalterada, vEditadaDepois, vAdicionada] });
+
+    const redeV1 = postgrestDeMentira(baseV1);
+    const redeV2 = postgrestDeMentira(baseV2);
+    let versao = 1;
+    let agora = 0;
+    const pendentes: Array<Promise<void>> = [];
+
+    const fonte = criarFonteDoSupabase(config, {
+      fetch: ((entrada, init) => (versao === 1 ? redeV1.fetch(entrada, init) : redeV2.fetch(entrada, init))) as typeof fetch,
+      agora: () => agora,
+      validadeEmMs: 1000,
+      agendarEmSegundoPlano: (tarefa) => {
+        pendentes.push(tarefa());
+      },
+    });
+
+    // Aquece tipo, temas e textoDeBusca das 3 votações da v1
+    await fonte.listarVotacoes({ tipos: ['decisao', 'autoridade'], tema: 'educacao', busca: 'escola', contarSemTipos: true });
+    await fonte.listarVotacoes({ busca: 'hospitais' });
+
+    // Expira TTL e conclui atualização em segundo plano para v2
+    versao = 2;
+    agora = 2000;
+    await fonte.listarParlamentares();
+    await Promise.all(pendentes.splice(0));
+
+    vi.clearAllMocks();
+
+    // Consulta após refresh: vInalterada já está em cache; apenas vEditadaDepois e vAdicionada são recalculadas
+    const resultado = await fonte.listarVotacoes({
+      tipos: ['decisao', 'autoridade'],
+      tema: 'tecnologia',
+      busca: 'inteligencia',
+      contarSemTipos: true,
+    });
+    expect(resultado.itens.map((v) => v.id)).toEqual(['senado:2-1']);
+    expect(resultado.total).toBe(1);
+    expect(resultado.totalSemTipos).toBe(2); // vAdicionada (decisao) + vEditadaDepois (procedimento)
+
+    // vInalterada não foi reclassificada em temas, tipo nem texto de busca
+    expect(classificacao.temasDaVotacao).toHaveBeenCalledTimes(2);
+    expect(classificacao.tipoDaVotacao).toHaveBeenCalledTimes(2);
+    // 1 normalizarTexto do termo 'inteligencia' + 2 das votações editada/adicionada = 3
+    expect(classificacao.normalizarTexto).toHaveBeenCalledTimes(3);
+
+    // vRemovida não aparece mais e vInalterada continua acessível sem recomputar
+    vi.clearAllMocks();
+    const escolas = await fonte.listarVotacoes({ tema: 'educacao', busca: 'escola' });
+    expect(escolas.itens.map((v) => v.id)).toEqual(['camara:1-1']);
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+    // Apenas o termo 'escola' é normalizado (1 chamada)
+    expect(classificacao.normalizarTexto).toHaveBeenCalledTimes(1);
   });
 });

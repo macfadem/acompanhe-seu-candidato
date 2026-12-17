@@ -10,7 +10,14 @@ vi.mock('@acompanhe/pipeline/classificacao', async (importOriginal) => {
 });
 
 import * as classificacao from '@acompanhe/pipeline/classificacao';
-import { casaComBusca, compararMaisRecentePrimeiro, criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
+import {
+  casaComBusca,
+  compararMaisRecentePrimeiro,
+  criarFonteDaColeta,
+  LIMITE_PADRAO,
+  lerColeta,
+  type CacheDerivadoDeVotacoes,
+} from '../src/fontes/coleta';
 import { conferirReferencias } from '../src/fontes/formato';
 import { coleta, parlamentar, votacao, voto } from './apoio';
 
@@ -336,5 +343,201 @@ describe('classificação preguiçosa e atalhos', () => {
 
   it('conferirReferencias retorna vazio imediatamente quando não há votos', () => {
     expect(conferirReferencias(criarColetaTeste())).toEqual([]);
+  });
+});
+
+describe('reaproveitamento de cache derivado por assinatura de conteúdo', () => {
+  const pl = (sigla: string, numero: string, ano: number | null, ementa: string | null) => ({
+    sigla,
+    numero,
+    ano,
+    ementa,
+    idCasa: null,
+    url: null,
+  });
+
+  it('reaproveita tipo, temas e texto de busca para votações inalteradas e remove IDs excluídos', async () => {
+    const cacheDerivado: CacheDerivadoDeVotacoes = new Map();
+    const v1 = votacao('camara:1-1', '2026-10-01', {
+      descricao: 'Aprovado o Projeto de Lei nº 10, de 2026.',
+      proposicao: pl('PL', '10', 2026, 'Cria vagas em escolas públicas.'),
+    });
+    const v2 = votacao('camara:1-2', '2026-10-02', {
+      descricao: 'Aprovada a Redação Final.',
+      proposicao: pl('PL', '20', 2026, 'Dispõe sobre hospitais públicos.'),
+    });
+    const v3 = votacao('senado:2-1', '2026-10-03', {
+      descricao: 'Votação nominal do Projeto de Lei nº 30, de 2026.',
+      proposicao: pl('PL', '30', 2026, 'Dispõe sobre inteligência artificial.'),
+    });
+
+    const fonte1 = criarFonteDaColeta(coleta({ votacoes: [v1, v2] }), origem, { cacheDerivado });
+    await fonte1.listarVotacoes({ tipos: ['decisao', 'autoridade'], tema: 'educacao', busca: 'escola', contarSemTipos: true });
+    expect(cacheDerivado.size).toBe(2);
+
+    vi.clearAllMocks();
+
+    // Atualiza catálogo: v1 inalterada, v2 removida, v3 adicionada
+    const fonte2 = criarFonteDaColeta(coleta({ votacoes: [v1, v3] }), origem, { cacheDerivado });
+    expect(cacheDerivado.has('camara:1-2')).toBe(false);
+    expect(cacheDerivado.size).toBe(1);
+
+    const resultado = await fonte2.listarVotacoes({
+      tipos: ['decisao', 'autoridade'],
+      tema: 'tecnologia',
+      busca: 'inteligencia',
+      contarSemTipos: true,
+    });
+    expect(resultado.itens.map((v) => v.id)).toEqual(['senado:2-1']);
+    expect(resultado.total).toBe(1);
+    expect(resultado.totalSemTipos).toBe(1);
+
+    // v1 veio 100% do cache; apenas v3 precisou calcular tipo, temas e textoDeBusca (+1 normalizarTexto da busca)
+    expect(classificacao.tipoDaVotacao).toHaveBeenCalledTimes(1);
+    expect(classificacao.temasDaVotacao).toHaveBeenCalledTimes(1);
+    expect(classificacao.normalizarTexto).toHaveBeenCalledTimes(2);
+    expect(cacheDerivado.size).toBe(2);
+  });
+
+  it.each([
+    ['descricao', (v: ReturnType<typeof votacao>) => ({ ...v, descricao: 'Aprovada a Redação Final.' })],
+    ['proposicao.sigla', (v: ReturnType<typeof votacao>) => ({ ...v, proposicao: { ...v.proposicao!, sigla: 'PEC' } })],
+    ['proposicao.numero', (v: ReturnType<typeof votacao>) => ({ ...v, proposicao: { ...v.proposicao!, numero: '999' } })],
+    ['proposicao.ano', (v: ReturnType<typeof votacao>) => ({ ...v, proposicao: { ...v.proposicao!, ano: 2025 } })],
+    [
+      'proposicao.ementa',
+      (v: ReturnType<typeof votacao>) => ({ ...v, proposicao: { ...v.proposicao!, ementa: 'Dispõe sobre hospitais públicos.' } }),
+    ],
+    ['proposicao nula', (v: ReturnType<typeof votacao>) => ({ ...v, proposicao: null })],
+  ])('invalida o cache quando %s muda', async (_campo, alterar) => {
+    const cacheDerivado: CacheDerivadoDeVotacoes = new Map();
+    const original = votacao('camara:1-1', '2026-10-01', {
+      descricao: 'Aprovado o Projeto de Lei nº 10, de 2026.',
+      proposicao: pl('PL', '10', 2026, 'Cria vagas em escolas públicas.'),
+    });
+
+    const fonte1 = criarFonteDaColeta(coleta({ votacoes: [original] }), origem, { cacheDerivado });
+    await fonte1.listarVotacoes({ tipos: ['decisao'], tema: 'educacao', busca: 'PL 10', contarSemTipos: true });
+    expect(cacheDerivado.has('camara:1-1')).toBe(true);
+
+    vi.clearAllMocks();
+    const alterada = alterar(original);
+    const fonte2 = criarFonteDaColeta(coleta({ votacoes: [alterada] }), origem, { cacheDerivado });
+    expect(cacheDerivado.has('camara:1-1')).toBe(false);
+
+    await fonte2.listarVotacoes({ tipos: ['decisao'], tema: 'saude', busca: 'PEC 999', contarSemTipos: true });
+    expect(classificacao.temasDaVotacao).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('contagem em passagem única (contarSemTipos)', () => {
+  const pl = (numero: string, ementa: string | null) => ({ sigla: 'PL', numero, ano: 2026, ementa, idCasa: null, url: null });
+  const criarColetaComProcedimentos = () =>
+    coleta({
+      votacoes: [
+        votacao('camara:1-1', '2026-10-01', {
+          descricao: 'Aprovado o Requerimento de Urgência (Art. 155 do RICD).',
+          proposicao: pl('2.338', 'Dispõe sobre o uso de inteligência artificial.'),
+        }),
+        votacao('camara:1-2', '2026-10-01', {
+          dataHora: '2026-10-01T18:00:00',
+          descricao: 'Aprovado o Projeto de Lei nº 2.338, de 2026.',
+          proposicao: pl('2.338', 'Dispõe sobre o uso de inteligência artificial.'),
+        }),
+        votacao('camara:1-3', '2026-10-02', {
+          descricao: 'Aprovada a Redação Final.',
+          proposicao: pl('2.338', 'Dispõe sobre o uso de inteligência artificial.'),
+        }),
+        votacao('camara:2-1', '2026-10-03', {
+          descricao: 'Aprovado o Projeto de Lei nº 10, de 2026.',
+          proposicao: pl('10', 'Cria vagas em escolas públicas.'),
+        }),
+        votacao('camara:3-1', '2026-10-04', {
+          descricao: 'Alteração do Regime de Tramitação desta proposição.',
+          proposicao: null,
+          nominal: false,
+          placar: null,
+        }),
+        votacao('senado:9', '2026-10-05', {
+          descricao: 'Votação nominal da Mensagem nº 46, de 2025.',
+          secreta: true,
+          proposicao: {
+            sigla: 'MSF',
+            numero: '46',
+            ano: 2025,
+            ementa: 'Submete à apreciação do Senado Federal o nome do Senhor Fulano.',
+            idCasa: null,
+            url: null,
+          },
+        }),
+        votacao('senado:10', '2026-10-06', {
+          descricao: 'Votação nominal do Projeto de Lei nº 2.338, de 2026.',
+          proposicao: pl('2.338', 'Dispõe sobre o uso de inteligência artificial.'),
+        }),
+      ],
+    });
+
+  it('mantém paridade exata com a contagem em duas chamadas em todas as combinações de filtros', async () => {
+    const fonte = criarFonteDaColeta(criarColetaComProcedimentos(), origem);
+    const combinacoes = [
+      {},
+      { casa: 'camara' },
+      { casa: 'senado' },
+      { tipos: ['decisao', 'autoridade'] },
+      { casa: 'camara', tipos: ['decisao', 'autoridade'] },
+      { casa: 'senado', tipos: ['decisao', 'autoridade'] },
+      { tipos: ['decisao', 'autoridade'], tema: 'tecnologia' },
+      { tipos: ['decisao', 'autoridade'], tema: 'educacao' },
+      { tipos: ['decisao', 'autoridade'], tema: 'outros' },
+      { tipos: ['decisao', 'autoridade'], busca: 'PL 2338' },
+      { tipos: ['decisao', 'autoridade'], busca: 'inteligencia artificial', casa: 'camara' },
+      { tipos: ['decisao', 'autoridade'], tema: 'tecnologia', busca: '2.338' },
+      { tipos: ['decisao', 'autoridade'], busca: 'x' },
+      { tipos: ['decisao'], tema: 'tecnologia', limite: 1, deslocamento: 1 },
+      { tipos: [] },
+      { tipos: [], casa: 'camara' },
+      { tipos: [], tema: 'tecnologia' },
+      { tipos: [], busca: 'escola' },
+      { tema: 'tecnologia' },
+    ] as const;
+
+    for (const filtro of combinacoes) {
+      const semTiposFiltro = {
+        casa: 'casa' in filtro ? filtro.casa : undefined,
+        tema: 'tema' in filtro ? filtro.tema : undefined,
+        busca: 'busca' in filtro ? filtro.busca : undefined,
+      };
+      const [umaPassagem, paginaSemFlag, comTudo] = await Promise.all([
+        fonte.listarVotacoes({ ...filtro, contarSemTipos: true }),
+        fonte.listarVotacoes(filtro),
+        fonte.listarVotacoes({ ...semTiposFiltro, limite: 1 }),
+      ]);
+      expect(umaPassagem.itens).toEqual(paginaSemFlag.itens);
+      expect(umaPassagem.total).toBe(paginaSemFlag.total);
+      expect(umaPassagem.totalSemTipos).toBe(comTudo.total);
+      expect(paginaSemFlag).not.toHaveProperty('totalSemTipos');
+    }
+  });
+
+  it('mantém atalho O(1) sem tema nem busca e não classifica temas/busca para votações excluídas', async () => {
+    vi.clearAllMocks();
+    const fonte = criarFonteDaColeta(criarColetaComProcedimentos(), origem);
+
+    const pagina = await fonte.listarVotacoes({ tipos: ['decisao', 'autoridade'], contarSemTipos: true });
+    expect(pagina.total).toBe(4);
+    expect(pagina.totalSemTipos).toBe(7);
+    expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
+    expect(classificacao.normalizarTexto).not.toHaveBeenCalled();
+  });
+
+  it('sem contarSemTipos, não calcula temas nem texto de busca para votações descartadas por tipo', async () => {
+    vi.clearAllMocks();
+    const fonte = criarFonteDaColeta(criarColetaComProcedimentos(), origem);
+
+    const pagina = await fonte.listarVotacoes({ tipos: ['autoridade'], tema: 'outros' });
+    expect(pagina.itens.map((v) => v.id)).toEqual(['senado:9']);
+    // Apenas senado:9 passa pelo filtro de tipo; as outras 6 não calculam temas
+    expect(classificacao.temasDaVotacao).toHaveBeenCalledTimes(1);
+    expect(pagina).not.toHaveProperty('totalSemTipos');
   });
 });

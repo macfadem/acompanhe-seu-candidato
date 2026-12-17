@@ -93,7 +93,32 @@ function chaveDaProposicao(v: Votacao): string | null {
   return p ? `${v.casa}|${p.sigla}|${p.numero}|${p.ano ?? ''}` : null;
 }
 
-export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): FonteDeDados {
+/** Assinatura dos campos que alimentam tipo, temas e texto de busca da votação. */
+function assinaturaDaVotacao(v: Votacao): string {
+  const p = v.proposicao;
+  if (!p) return `0:${v.descricao}`;
+  return `1:${p.sigla.length}:${p.sigla}:${p.numero.length}:${p.numero}:${p.ano ?? ''}:${p.ementa === null ? '-' : p.ementa.length}:${p.ementa ?? ''}:${v.descricao}`;
+}
+
+export interface EntradaCacheDerivadoVotacao {
+  assinatura: string;
+  tipo?: TipoDeVotacao;
+  temas?: IdTema[];
+  textoDeBusca?: string;
+}
+
+export type CacheDerivadoDeVotacoes = Map<string, EntradaCacheDerivadoVotacao>;
+
+export interface OpcoesDaFonteDaColeta {
+  /** Cache derivado por assinatura de conteúdo (reaproveita tipo, temas e texto de busca entre atualizações). */
+  cacheDerivado?: CacheDerivadoDeVotacoes;
+}
+
+export function criarFonteDaColeta(
+  coleta: ColetaLida,
+  origem: OrigemDosDados,
+  opcoes: OpcoesDaFonteDaColeta = {},
+): FonteDeDados {
   const porId = new Map(coleta.parlamentares.map((p) => [p.id, p]));
   const votacoes = new Map(coleta.votacoes.map((v) => [v.id, v]));
 
@@ -132,37 +157,52 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
     votacoesPorCasa[votacao.casa].push(votacao);
   }
 
-  const tiposPorId = new Map<string, TipoDeVotacao>();
-  const temasPorId = new Map<string, IdTema[]>();
-  const textoDeBuscaPorId = new Map<string, string>();
+  const cacheDerivado: CacheDerivadoDeVotacoes = opcoes.cacheDerivado ?? new Map();
+  if (cacheDerivado.size > 0) {
+    for (const [id, entrada] of cacheDerivado) {
+      const votacao = votacoes.get(id);
+      if (!votacao || entrada.assinatura !== assinaturaDaVotacao(votacao)) {
+        cacheDerivado.delete(id);
+      } else {
+        cacheDerivado.set(id, {
+          assinatura: entrada.assinatura,
+          tipo: entrada.tipo,
+          temas: entrada.temas,
+          textoDeBusca: entrada.textoDeBusca,
+        });
+      }
+    }
+  }
+
+  const entradaDe = (v: Votacao): EntradaCacheDerivadoVotacao => {
+    let entrada = cacheDerivado.get(v.id);
+    if (entrada === undefined) {
+      entrada = { assinatura: assinaturaDaVotacao(v) };
+      cacheDerivado.set(v.id, entrada);
+    }
+    return entrada;
+  };
 
   const tipoDe = (v: Votacao): TipoDeVotacao => {
-    let tipo = tiposPorId.get(v.id);
-    if (tipo === undefined) {
-      tipo = tipoDaVotacao(v);
-      tiposPorId.set(v.id, tipo);
-    }
-    return tipo;
+    const entrada = entradaDe(v);
+    if (entrada.tipo === undefined) entrada.tipo = tipoDaVotacao(v);
+    return entrada.tipo;
   };
 
   const temasDe = (v: Votacao): IdTema[] => {
-    let temas = temasPorId.get(v.id);
-    if (temas === undefined) {
-      temas = temasDaVotacao(v);
-      temasPorId.set(v.id, temas);
-    }
-    return temas;
+    const entrada = entradaDe(v);
+    if (entrada.temas === undefined) entrada.temas = temasDaVotacao(v);
+    return entrada.temas;
   };
 
   const textoDeBuscaDe = (v: Votacao): string => {
-    let texto = textoDeBuscaPorId.get(v.id);
-    if (texto === undefined) {
+    const entrada = entradaDe(v);
+    if (entrada.textoDeBusca === undefined) {
       const p = v.proposicao;
       const identificacao = p ? `${p.sigla} ${p.numero} ${p.ano ?? ''}` : '';
-      texto = ` ${paraBusca(`${identificacao} ${p?.ementa ?? ''} ${v.descricao}`)}`;
-      textoDeBuscaPorId.set(v.id, texto);
+      entrada.textoDeBusca = ` ${paraBusca(`${identificacao} ${p?.ementa ?? ''} ${v.descricao}`)}`;
     }
-    return texto;
+    return entrada.textoDeBusca;
   };
 
   const porProposicao = new Map<string, Votacao[]>();
@@ -202,21 +242,50 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
         .map((votacao) => ({ votacao, voto: votoPorVotacao.get(votacao.id) ?? null }))
         .reverse();
     },
-    async listarVotacoes({ limite = LIMITE_PADRAO, deslocamento = 0, casa, tipos, tema, busca } = {}) {
+    async listarVotacoes({ limite = LIMITE_PADRAO, deslocamento = 0, casa, tipos, tema, busca, contarSemTipos = false } = {}) {
       conferirLimite(limite);
       conferirDeslocamento(deslocamento);
       const termos = busca ? termosDaBusca(busca) : null;
-      if (tipos === undefined && !tema && termos === null) {
-        const base = casa ? (votacoesPorCasa[casa] ?? []) : maisRecentes;
-        return { itens: base.slice(deslocamento, deslocamento + limite), total: base.length };
+      const candidatas = casa ? (votacoesPorCasa[casa] ?? []) : maisRecentes;
+      const temFiltroDeConteudo = Boolean(tema) || termos !== null;
+      if (tipos === undefined && !temFiltroDeConteudo) {
+        const itens = candidatas.slice(deslocamento, deslocamento + limite);
+        return contarSemTipos
+          ? { itens, total: candidatas.length, totalSemTipos: candidatas.length }
+          : { itens, total: candidatas.length };
       }
       if (tipos !== undefined && tipos.length === 0) {
-        return { itens: [], total: 0 };
+        if (!contarSemTipos) return { itens: [], total: 0 };
+        if (!temFiltroDeConteudo) return { itens: [], total: 0, totalSemTipos: candidatas.length };
       }
-      const candidatas = casa ? (votacoesPorCasa[casa] ?? []) : maisRecentes;
       const fim = deslocamento + limite;
       const itens: Votacao[] = [];
       let total = 0;
+      let totalSemTipos = 0;
+      if (contarSemTipos && tipos !== undefined && temFiltroDeConteudo) {
+        for (const votacao of candidatas) {
+          if (tema) {
+            const temas = temasDe(votacao);
+            if (tema === OUTROS_ASSUNTOS ? temas.length > 0 : !temas.includes(tema)) continue;
+          }
+          if (termos) {
+            const textoDeBusca = textoDeBuscaDe(votacao);
+            let casou = true;
+            for (const termo of termos) {
+              if (!textoDeBusca.includes(termo)) {
+                casou = false;
+                break;
+              }
+            }
+            if (!casou) continue;
+          }
+          totalSemTipos++;
+          if (tipos.length === 0 || !tipos.includes(tipoDe(votacao))) continue;
+          if (total >= deslocamento && total < fim) itens.push(votacao);
+          total++;
+        }
+        return { itens, total, totalSemTipos };
+      }
       for (const votacao of candidatas) {
         if (tipos && !tipos.includes(tipoDe(votacao))) continue;
         if (tema) {
@@ -237,7 +306,8 @@ export function criarFonteDaColeta(coleta: ColetaLida, origem: OrigemDosDados): 
         if (total >= deslocamento && total < fim) itens.push(votacao);
         total++;
       }
-      return { itens, total };
+      if (!contarSemTipos) return { itens, total };
+      return { itens, total, totalSemTipos: temFiltroDeConteudo ? total : candidatas.length };
     },
     async buscarResumoVotacao(casa, idCasa) {
       return votacoes.get(`${casa}:${idCasa}`) ?? null;

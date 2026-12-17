@@ -22,7 +22,7 @@ import {
   votosDasLinhas,
 } from '@acompanhe/pipeline/linhas';
 import { z } from 'zod';
-import { compararMaisRecentePrimeiro, criarFonteDaColeta } from './coleta';
+import { compararMaisRecentePrimeiro, criarFonteDaColeta, type CacheDerivadoDeVotacoes } from './coleta';
 import { ehLinkHttp, link, type ColetaLida } from './formato';
 import type {
   DetalheDaVotacao,
@@ -191,6 +191,7 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
 
   interface Carregado {
     fonte: FonteDeDados;
+    cacheDerivado: CacheDerivadoDeVotacoes;
     votacoes: Map<string, Votacao>;
     parlamentares: Map<string, Parlamentar>;
   }
@@ -209,8 +210,10 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
         lerLinhas(linhasVotacao, 'votacao', brutosV).map(votacaoDaLinha),
       votos: [],
     };
+    const cacheDerivado: CacheDerivadoDeVotacoes = guardado ? new Map(guardado.dados.cacheDerivado) : new Map();
     return {
-      fonte: criarFonteDaColeta(coleta, origem),
+      fonte: criarFonteDaColeta(coleta, origem, { cacheDerivado }),
+      cacheDerivado,
       votacoes: new Map(coleta.votacoes.map((v) => [v.id, v])),
       parlamentares: new Map(coleta.parlamentares.map((p) => [p.id, p])),
     };
