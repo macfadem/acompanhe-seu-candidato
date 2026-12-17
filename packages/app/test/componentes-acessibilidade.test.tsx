@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import PaginaDeBusca from '../src/app/busca/page';
@@ -123,5 +125,14 @@ describe('Escopo de status e marcos nas páginas', () => {
   it('PaginaDoCongresso usa ContagemStatus para anunciar o total de votações', async () => {
     const html = renderToStaticMarkup(await PaginaDoCongresso({ searchParams: Promise.resolve({}) }));
     expect(html).toContain('<p class="contagem" role="status">');
+  });
+});
+
+describe('Contraste de placeholder em globals.css', () => {
+  it('define ::placeholder com var(--apagado) e opacity: 1 para inputs e textareas', () => {
+    const css = readFileSync(resolve(import.meta.dirname, '../src/app/globals.css'), 'utf8');
+    expect(css).toMatch(
+      /input::placeholder,\s*textarea::placeholder\s*\{\s*color:\s*var\(--apagado\);\s*opacity:\s*1;\s*\}/,
+    );
   });
 });
