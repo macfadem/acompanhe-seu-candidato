@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { data, ufOpcional } from './arquivo-coleta.js';
 import { classificarVotoCamara } from './categorias.js';
 import { janelasMensais } from './datas.js';
 import { type ClienteHttp, ErroHttp, limitador } from './http.js';
@@ -21,7 +22,7 @@ const Link = z.object({ rel: z.string(), href: z.string() });
 
 export const VotacaoItemCamara = z.object({
   id: z.string(),
-  data: z.string(),
+  data,
   dataHoraRegistro: z.string().nullish(),
   siglaOrgao: z.string(),
   descricao: z.string().nullish(),
@@ -59,7 +60,7 @@ const VotoCamara = z.object({
     id: z.number(),
     nome: z.string(),
     siglaPartido: z.string().nullish(),
-    siglaUf: z.string().nullish(),
+    siglaUf: ufOpcional,
   }),
 });
 export type VotoCamara = z.infer<typeof VotoCamara>;
@@ -228,11 +229,13 @@ export async function listarVotacoesPlenarioCamara(
   de: string,
   ate: string,
   concorrencia: number | ReturnType<typeof limitador> = 3,
+  avisos: Aviso[] = [],
 ): Promise<VotacaoItemCamara[]> {
   const limitar = typeof concorrencia === 'number' ? limitador(concorrencia) : concorrencia;
   const porJanela = await Promise.all(
     janelasMensais(de, ate).map(async (janela) => {
       const encontrados: VotacaoItemCamara[] = [];
+      const avisosJanela: Aviso[] = [];
       let url: string | null = urlListaVotacoesCamara(janela.de, janela.ate);
       for (let pagina = 1; url; pagina++) {
         if (pagina > LIMITE_PAGINAS) throw new Error(`Paginação não terminou em ${url}`);
@@ -244,17 +247,28 @@ export async function listarVotacoesPlenarioCamara(
         );
         for (const item of resposta.dados) {
           // O filtro idOrgao já traz só o plenário; este é um cinto de segurança.
-          if (item.siglaOrgao === 'PLEN') encontrados.push(item);
+          if (item.siglaOrgao === 'PLEN') {
+            encontrados.push(item);
+          } else {
+            avisosJanela.push({
+              tipo: 'formato_inesperado',
+              votacaoId: `camara:${item.id}`,
+              detalhe: `Votação ignorada na listagem de plenário (idOrgao=${ID_PLENARIO_CAMARA}): siglaOrgao="${item.siglaOrgao}" (esperado "PLEN")`,
+            });
+          }
         }
         url = proximaPagina(resposta.links);
       }
-      return encontrados;
+      return { encontrados, avisosJanela };
     }),
   );
   const itens = new Map<string, VotacaoItemCamara>();
-  for (const janelaItens of porJanela) {
-    for (const item of janelaItens) itens.set(item.id, item);
+  const avisosPorVotacao = new Map<string, Aviso>();
+  for (const { encontrados, avisosJanela } of porJanela) {
+    for (const item of encontrados) itens.set(item.id, item);
+    for (const aviso of avisosJanela) avisosPorVotacao.set(aviso.votacaoId, aviso);
   }
+  avisos.push(...avisosPorVotacao.values());
   return [...itens.values()];
 }
 
@@ -310,7 +324,10 @@ async function coletarVotacaoCamara(
  */
 export async function coletarCamara(cliente: ClienteHttp, de: string, ate: string, concorrencia = 3): Promise<Coleta> {
   const limitar = limitador(concorrencia);
-  const itens = await listarVotacoesPlenarioCamara(cliente, de, ate, limitar);
+  const avisosLista: Aviso[] = [];
+  const itens = await listarVotacoesPlenarioCamara(cliente, de, ate, limitar, avisosLista);
   const partes = await Promise.all(itens.map((item) => coletarVotacaoCamara(cliente, item, limitar)));
-  return juntarColetas(...partes);
+  const coleta = juntarColetas(...partes);
+  coleta.avisos.unshift(...avisosLista);
+  return coleta;
 }

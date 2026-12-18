@@ -22,6 +22,7 @@ export const data = z.string().regex(RE_DATA, 'data no formato AAAA-MM-DD');
 export const casa = z.enum(['camara', 'senado']);
 export const resultado = z.enum(['aprovada', 'rejeitada', 'indefinido']);
 export const uf = z.string().regex(RE_UF, 'UF deve ter 2 letras maiúsculas');
+export const ufOpcional = z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? null : v), uf.nullish());
 
 export const ProposicaoArquivo = z.object({
   sigla: z.string(),
