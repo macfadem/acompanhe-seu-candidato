@@ -443,6 +443,11 @@ export async function principal() {
         '<h1>O que o Congresso votou</h1>',
         'PL 1001',
       ]);
+      await conferirRota(baseUrl, '/uf/SP', 200, [
+        ...MARCADORES_COMUNS,
+        '<h1>Quem representa São Paulo</h1>',
+        'Maria Smoke',
+      ]);
       await esperarCondicao(
         () => mockSupabase.contagem.parlamentar > antesParlamentar && mockSupabase.contagem.votacao > antesVotacao,
         5_000,
