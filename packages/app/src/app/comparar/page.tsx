@@ -44,7 +44,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
 
   const selecionados = await Promise.all(
     escolhidos.map(async (parlamentar) => {
-      const registros = await fonte.registrosDoParlamentar(parlamentar.id);
+      const registros = await fonte.registrosResumidosDoParlamentar(parlamentar.id);
       return { parlamentar, registros, resumo: resumirRegistros(registros) };
     }),
   );

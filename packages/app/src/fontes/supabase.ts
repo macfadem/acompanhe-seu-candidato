@@ -8,6 +8,7 @@
  * (`criarFonteDaColeta`). Os votos, que são a maior tabela, vêm sob demanda: os de um
  * parlamentar ou os de uma votação.
  */
+import { RE_DATA, RE_UF } from '@acompanhe/pipeline/arquivo-coleta';
 import { lerTextoLimitado, MAX_BYTES_PADRAO } from '@acompanhe/pipeline/http';
 import {
   COLUNAS,
@@ -16,11 +17,8 @@ import {
   LinhaVoto,
   parlamentarDaLinha,
   parlamentaresDasLinhas,
-  votacaoDaLinha,
-  votacoesDasLinhas,
-  votoDaLinha,
-  votosDasLinhas,
 } from '@acompanhe/pipeline/linhas';
+import { CATEGORIAS_VOTO, type Casa, type CategoriaVoto, type Resultado } from '@acompanhe/pipeline/tipos';
 import { z } from 'zod';
 import { compararMaisRecentePrimeiro, criarFonteDaColeta, type CacheDerivadoDeVotacoes } from './coleta';
 import { ehLinkHttp, link, type ColetaLida } from './formato';
@@ -30,6 +28,7 @@ import type {
   OrigemDosDados,
   PaginaDeVotos,
   RegistroNaVotacao,
+  RegistroResumidoNaVotacao,
   VotoComParlamentar,
   VotoNaVotacao,
 } from './modelo';
@@ -87,19 +86,332 @@ export function configuracaoDoSupabase(ambiente: Ambiente): ConfiguracaoDoSupaba
 
 // Linhas das tabelas (supabase/migrations) ---------------------------------------------------
 
-const linhaVotacao = LinhaVotacao.safeExtend({
-  proposicao_url: link.nullable(),
-  url_fonte: link,
-});
+const linhaVotacaoSite = z
+  .object(LinhaVotacao.shape)
+  .omit({ orgao: true, proposicao_id_casa: true, url_api: true })
+  .extend({
+    proposicao_url: link.nullable(),
+    url_fonte: link,
+  })
+  .superRefine((linha, ctx) => {
+    if (linha.id !== `${linha.casa}:${linha.id_casa}`) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['id'],
+        message: `id deve ser "${linha.casa}:${linha.id_casa}"`,
+      });
+    }
+    if (linha.nominal && !linha.secreta) {
+      if (linha.placar_sim === null) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['placar_sim'],
+          message: 'votação nominal aberta exige placar_sim',
+        });
+      }
+      if (linha.placar_nao === null) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['placar_nao'],
+          message: 'votação nominal aberta exige placar_nao',
+        });
+      }
+      if (linha.placar_abstencao === null) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['placar_abstencao'],
+          message: 'votação nominal aberta exige placar_abstencao',
+        });
+      }
+    }
+  });
+type LinhaVotacaoSite = z.infer<typeof linhaVotacaoSite>;
+
+const linhaVotoDoParlamentar = LinhaVoto.omit({ parlamentar_id: true });
+type LinhaVotoDoParlamentar = z.infer<typeof linhaVotoDoParlamentar>;
+
+const linhaVotoResumido = LinhaVoto.pick({ votacao_id: true, categoria: true });
+
+const linhaVotoDaVotacao = LinhaVoto.pick({ parlamentar_id: true, categoria: true, partido: true, uf: true });
+type LinhaVotoDaVotacao = z.infer<typeof linhaVotoDaVotacao>;
+
+const COLUNAS_VOTACAO_SITE = Object.keys(linhaVotacaoSite.shape).join(',');
+const COLUNAS_VOTO_DO_PARLAMENTAR = Object.keys(linhaVotoDoParlamentar.shape).join(',');
+const COLUNAS_VOTO_RESUMIDO = Object.keys(linhaVotoResumido.shape).join(',');
+const COLUNAS_VOTO_DA_VOTACAO = Object.keys(linhaVotoDaVotacao.shape).join(',');
 
 const linhasParlamentar = z.array(LinhaParlamentar);
-const linhasVotacao = z.array(linhaVotacao);
-const linhasVoto = z.array(LinhaVoto);
+const linhasVotacaoSite = z.array(linhaVotacaoSite);
+const linhasVotoDoParlamentar = z.array(linhaVotoDoParlamentar);
+const linhasVotoResumido = z.array(linhaVotoResumido);
+const linhasVotoDaVotacao = z.array(linhaVotoDaVotacao);
 
 type Tabela = keyof typeof COLUNAS;
 type Parlamentar = ColetaLida['parlamentares'][number];
 type Votacao = ColetaLida['votacoes'][number];
 type Voto = ColetaLida['votos'][number];
+type VotoDaVotacao = VotoComParlamentar['voto'];
+type VotoResumido = { votacaoId: string; categoria: CategoriaVoto };
+
+const CATEGORIAS_VOTO_SET: ReadonlySet<string> = new Set(CATEGORIAS_VOTO);
+
+function ehRegistro(valor: unknown): valor is Record<string, unknown> {
+  return typeof valor === 'object' && valor !== null && !Array.isArray(valor);
+}
+
+function idCorrespondeACasa(id: string, casaValor: Casa, idCasa: string): boolean {
+  return (
+    id.length === casaValor.length + 1 + idCasa.length &&
+    id.charCodeAt(casaValor.length) === 58 &&
+    id.startsWith(casaValor) &&
+    id.endsWith(idCasa)
+  );
+}
+
+function ehInteiroNaoNegativo(valor: unknown): valor is number {
+  return typeof valor === 'number' && Number.isSafeInteger(valor) && valor >= 0;
+}
+
+function votacaoSiteDaLinha(l: LinhaVotacaoSite): Votacao {
+  return {
+    id: l.id,
+    casa: l.casa,
+    idCasa: l.id_casa,
+    data: l.data,
+    dataHora: l.data_hora,
+    descricao: l.descricao,
+    resultado: l.resultado,
+    secreta: l.secreta,
+    nominal: l.nominal,
+    proposicao:
+      l.proposicao_sigla !== null && l.proposicao_numero !== null
+        ? {
+            sigla: l.proposicao_sigla,
+            numero: l.proposicao_numero,
+            ano: l.proposicao_ano,
+            ementa: l.proposicao_ementa,
+            url: l.proposicao_url,
+          }
+        : null,
+    placar:
+      l.placar_sim !== null && l.placar_nao !== null && l.placar_abstencao !== null
+        ? { sim: l.placar_sim, nao: l.placar_nao, abstencao: l.placar_abstencao }
+        : null,
+    urlFonte: l.url_fonte,
+  };
+}
+
+function votoDoParlamentarDaLinha(l: LinhaVotoDoParlamentar, parlamentarId: string): Voto {
+  return {
+    votacaoId: l.votacao_id,
+    parlamentarId,
+    categoria: l.categoria,
+    valorOriginal: l.valor_original,
+    motivo: l.motivo,
+    partido: l.partido,
+    uf: l.uf,
+  };
+}
+
+function votoDaVotacaoDaLinha(l: LinhaVotoDaVotacao, votacaoId: string): VotoDaVotacao {
+  return {
+    votacaoId,
+    parlamentarId: l.parlamentar_id,
+    categoria: l.categoria,
+    partido: l.partido,
+    uf: l.uf,
+  };
+}
+
+/** Caminho rápido de passagem única para `linhaVotacaoSite` + `votacaoSiteDaLinha`. */
+function votacoesSiteDasLinhas(linhas: readonly unknown[]): Votacao[] | null {
+  if (!Array.isArray(linhas)) return null;
+  const n = linhas.length;
+  const saida = new Array<Votacao>(n);
+  for (let i = 0; i < n; i++) {
+    const item = linhas[i];
+    if (!ehRegistro(item)) return null;
+
+    const id = item.id;
+    if (typeof id !== 'string' || id.length === 0) return null;
+
+    const casaValor = item.casa;
+    if (casaValor !== 'camara' && casaValor !== 'senado') return null;
+
+    const idCasa = item.id_casa;
+    if (typeof idCasa !== 'string' || idCasa.length === 0) return null;
+    if (!idCorrespondeACasa(id, casaValor, idCasa)) return null;
+
+    const dataValor = item.data;
+    if (typeof dataValor !== 'string' || !RE_DATA.test(dataValor)) return null;
+
+    const dataHora = item.data_hora;
+    if (dataHora !== null && typeof dataHora !== 'string') return null;
+
+    const descricao = item.descricao;
+    if (typeof descricao !== 'string') return null;
+
+    const resultadoValor = item.resultado;
+    if (resultadoValor !== 'aprovada' && resultadoValor !== 'rejeitada' && resultadoValor !== 'indefinido') return null;
+
+    const secreta = item.secreta;
+    if (typeof secreta !== 'boolean') return null;
+
+    const nominal = item.nominal;
+    if (typeof nominal !== 'boolean') return null;
+
+    const proposicaoSigla = item.proposicao_sigla;
+    if (proposicaoSigla !== null && typeof proposicaoSigla !== 'string') return null;
+
+    const proposicaoNumero = item.proposicao_numero;
+    if (proposicaoNumero !== null && typeof proposicaoNumero !== 'string') return null;
+
+    const proposicaoAno = item.proposicao_ano;
+    if (proposicaoAno !== null && (typeof proposicaoAno !== 'number' || !Number.isSafeInteger(proposicaoAno))) {
+      return null;
+    }
+
+    const proposicaoEmenta = item.proposicao_ementa;
+    if (proposicaoEmenta !== null && typeof proposicaoEmenta !== 'string') return null;
+
+    const proposicaoUrl = item.proposicao_url;
+    if (proposicaoUrl !== null && (typeof proposicaoUrl !== 'string' || !ehLinkHttp(proposicaoUrl))) return null;
+
+    const placarSim = item.placar_sim;
+    if (placarSim !== null && !ehInteiroNaoNegativo(placarSim)) return null;
+
+    const placarNao = item.placar_nao;
+    if (placarNao !== null && !ehInteiroNaoNegativo(placarNao)) return null;
+
+    const placarAbstencao = item.placar_abstencao;
+    if (placarAbstencao !== null && !ehInteiroNaoNegativo(placarAbstencao)) return null;
+
+    if (nominal && !secreta && (placarSim === null || placarNao === null || placarAbstencao === null)) return null;
+
+    const urlFonte = item.url_fonte;
+    if (typeof urlFonte !== 'string' || !ehLinkHttp(urlFonte)) return null;
+
+    saida[i] = {
+      id,
+      casa: casaValor,
+      idCasa,
+      data: dataValor,
+      dataHora,
+      descricao,
+      resultado: resultadoValor as Resultado,
+      secreta,
+      nominal,
+      proposicao:
+        proposicaoSigla !== null && proposicaoNumero !== null
+          ? {
+              sigla: proposicaoSigla,
+              numero: proposicaoNumero,
+              ano: proposicaoAno,
+              ementa: proposicaoEmenta,
+              url: proposicaoUrl,
+            }
+          : null,
+      placar:
+        placarSim !== null && placarNao !== null && placarAbstencao !== null
+          ? { sim: placarSim, nao: placarNao, abstencao: placarAbstencao }
+          : null,
+      urlFonte,
+    };
+  }
+  return saida;
+}
+
+/** Caminho rápido de passagem única para `linhaVotoDoParlamentar` (6 colunas; `parlamentarId` vem do filtro). */
+function votosDoParlamentarDasLinhas(linhas: readonly unknown[], parlamentarId: string): Voto[] | null {
+  if (!Array.isArray(linhas)) return null;
+  const n = linhas.length;
+  const saida = new Array<Voto>(n);
+  for (let i = 0; i < n; i++) {
+    const item = linhas[i];
+    if (!ehRegistro(item)) return null;
+
+    const votacaoId = item.votacao_id;
+    if (typeof votacaoId !== 'string' || votacaoId.length === 0) return null;
+
+    const categoria = item.categoria;
+    if (typeof categoria !== 'string' || !CATEGORIAS_VOTO_SET.has(categoria)) return null;
+
+    const valorOriginal = item.valor_original;
+    if (valorOriginal !== null && typeof valorOriginal !== 'string') return null;
+
+    const motivo = item.motivo;
+    if (motivo !== null && typeof motivo !== 'string') return null;
+
+    const partido = item.partido;
+    if (partido !== null && typeof partido !== 'string') return null;
+
+    const ufValor = item.uf;
+    if (ufValor !== null && (typeof ufValor !== 'string' || !RE_UF.test(ufValor))) return null;
+
+    saida[i] = {
+      votacaoId,
+      parlamentarId,
+      categoria: categoria as CategoriaVoto,
+      valorOriginal,
+      motivo,
+      partido,
+      uf: ufValor,
+    };
+  }
+  return saida;
+}
+
+/** Caminho rápido de passagem única para `linhaVotoResumido` (2 colunas: `votacao_id,categoria`). */
+function votosResumidosDasLinhas(linhas: readonly unknown[]): VotoResumido[] | null {
+  if (!Array.isArray(linhas)) return null;
+  const n = linhas.length;
+  const saida = new Array<VotoResumido>(n);
+  for (let i = 0; i < n; i++) {
+    const item = linhas[i];
+    if (!ehRegistro(item)) return null;
+
+    const votacaoId = item.votacao_id;
+    if (typeof votacaoId !== 'string' || votacaoId.length === 0) return null;
+
+    const categoria = item.categoria;
+    if (typeof categoria !== 'string' || !CATEGORIAS_VOTO_SET.has(categoria)) return null;
+
+    saida[i] = { votacaoId, categoria: categoria as CategoriaVoto };
+  }
+  return saida;
+}
+
+/** Caminho rápido de passagem única para `linhaVotoDaVotacao` (4 colunas; `votacaoId` vem do filtro). */
+function votosDaVotacaoDasLinhas(linhas: readonly unknown[], votacaoId: string): VotoDaVotacao[] | null {
+  if (!Array.isArray(linhas)) return null;
+  const n = linhas.length;
+  const saida = new Array<VotoDaVotacao>(n);
+  for (let i = 0; i < n; i++) {
+    const item = linhas[i];
+    if (!ehRegistro(item)) return null;
+
+    const parlamentarId = item.parlamentar_id;
+    if (typeof parlamentarId !== 'string' || parlamentarId.length === 0) return null;
+
+    const categoria = item.categoria;
+    if (typeof categoria !== 'string' || !CATEGORIAS_VOTO_SET.has(categoria)) return null;
+
+    const partido = item.partido;
+    if (partido !== null && typeof partido !== 'string') return null;
+
+    const ufValor = item.uf;
+    if (ufValor !== null && (typeof ufValor !== 'string' || !RE_UF.test(ufValor))) return null;
+
+    saida[i] = {
+      votacaoId,
+      parlamentarId,
+      categoria: categoria as CategoriaVoto,
+      partido,
+      uf: ufValor,
+    };
+  }
+  return saida;
+}
 
 // Leitura ----------------------------------------------------------------------------------------
 
@@ -143,12 +455,12 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   const cabecalhos: Record<string, string> = { apikey: config.chave, Accept: 'application/json' };
   if (papelDoJwt(config.chave) !== null) cabecalhos.Authorization = `Bearer ${config.chave}`;
 
-  async function lerTabela(tabela: Tabela, filtro: string, ordem: string): Promise<unknown[]> {
+  async function lerTabela(tabela: Tabela, colunas: string, filtro: string, ordem: string): Promise<unknown[]> {
     const linhas: unknown[] = [];
     let ultimo: string | undefined;
     for (let pagina = 0; pagina < LIMITE_DE_PAGINAS; pagina++) {
       const cursor = ultimo === undefined ? '' : `&${ordem}=gt.${encodeURIComponent(ultimo)}`;
-      const caminho = `${config.url}/rest/v1/${tabela}?select=${COLUNAS[tabela]}${filtro}&order=${ordem}.asc&limit=${tamanho}${cursor}`;
+      const caminho = `${config.url}/rest/v1/${tabela}?select=${colunas}${filtro}&order=${ordem}.asc&limit=${tamanho}${cursor}`;
       const resposta = await buscar(caminho, { headers: cabecalhos, signal: AbortSignal.timeout(20_000) });
       if (!resposta.ok) {
         await resposta.body?.cancel().catch(() => {});
@@ -201,13 +513,15 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   let proximaTentativa = -Infinity;
 
   async function carregar(): Promise<Carregado> {
-    const [brutosP, brutosV] = await Promise.all([lerTabela('parlamentar', '', 'id'), lerTabela('votacao', '', 'id')]);
+    const [brutosP, brutosV] = await Promise.all([
+      lerTabela('parlamentar', COLUNAS.parlamentar, '', 'id'),
+      lerTabela('votacao', COLUNAS_VOTACAO_SITE, '', 'id'),
+    ]);
     const coleta: ColetaLida = {
       parlamentares:
         parlamentaresDasLinhas(brutosP) ?? lerLinhas(linhasParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha),
       votacoes:
-        votacoesDasLinhas(brutosV, { validarLink: ehLinkHttp }) ??
-        lerLinhas(linhasVotacao, 'votacao', brutosV).map(votacaoDaLinha),
+        votacoesSiteDasLinhas(brutosV) ?? lerLinhas(linhasVotacaoSite, 'votacao', brutosV).map(votacaoSiteDaLinha),
       votos: [],
     };
     const cacheDerivado: CacheDerivadoDeVotacoes = guardado ? new Map(guardado.dados.cacheDerivado) : new Map();
@@ -267,10 +581,43 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
     return guardado.dados;
   }
 
-  async function votosDo(coluna: 'parlamentar_id' | 'votacao_id', id: string): Promise<Voto[]> {
-    const ordem = coluna === 'parlamentar_id' ? 'votacao_id' : 'parlamentar_id';
-    const brutos = await lerTabela('voto', `&${coluna}=eq.${encodeURIComponent(id)}`, ordem);
-    return votosDasLinhas(brutos) ?? lerLinhas(linhasVoto, 'voto', brutos).map(votoDaLinha);
+  async function votosPorParlamentar(parlamentarId: string): Promise<Voto[]> {
+    const brutos = await lerTabela(
+      'voto',
+      COLUNAS_VOTO_DO_PARLAMENTAR,
+      `&parlamentar_id=eq.${encodeURIComponent(parlamentarId)}`,
+      'votacao_id',
+    );
+    return (
+      votosDoParlamentarDasLinhas(brutos, parlamentarId) ??
+      lerLinhas(linhasVotoDoParlamentar, 'voto', brutos).map((l) => votoDoParlamentarDaLinha(l, parlamentarId))
+    );
+  }
+
+  async function votosResumidosPorParlamentar(parlamentarId: string): Promise<VotoResumido[]> {
+    const brutos = await lerTabela(
+      'voto',
+      COLUNAS_VOTO_RESUMIDO,
+      `&parlamentar_id=eq.${encodeURIComponent(parlamentarId)}`,
+      'votacao_id',
+    );
+    return (
+      votosResumidosDasLinhas(brutos) ??
+      lerLinhas(linhasVotoResumido, 'voto', brutos).map((l) => ({ votacaoId: l.votacao_id, categoria: l.categoria }))
+    );
+  }
+
+  async function votosPorVotacao(votacaoId: string): Promise<VotoDaVotacao[]> {
+    const brutos = await lerTabela(
+      'voto',
+      COLUNAS_VOTO_DA_VOTACAO,
+      `&votacao_id=eq.${encodeURIComponent(votacaoId)}`,
+      'parlamentar_id',
+    );
+    return (
+      votosDaVotacaoDasLinhas(brutos, votacaoId) ??
+      lerLinhas(linhasVotoDaVotacao, 'voto', brutos).map((l) => votoDaVotacaoDaLinha(l, votacaoId))
+    );
   }
 
   return {
@@ -288,7 +635,7 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       conferirLimite(limite);
       const { votacoes } = await dados();
       const itens: VotoNaVotacao[] = [];
-      for (const voto of await votosDo('parlamentar_id', parlamentarId)) {
+      for (const voto of await votosPorParlamentar(parlamentarId)) {
         const votacao = votacoes.get(voto.votacaoId);
         if (votacao) itens.push({ votacao, voto });
       }
@@ -299,7 +646,16 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       const { fonte } = await dados();
       const registros = await fonte.registrosDoParlamentar(parlamentarId);
       if (registros.length === 0) return [];
-      const porVotacao = new Map((await votosDo('parlamentar_id', parlamentarId)).map((v) => [v.votacaoId, v]));
+      const porVotacao = new Map((await votosPorParlamentar(parlamentarId)).map((v) => [v.votacaoId, v]));
+      return registros.map(({ votacao }) => ({ votacao, voto: porVotacao.get(votacao.id) ?? null }));
+    },
+    async registrosResumidosDoParlamentar(parlamentarId): Promise<RegistroResumidoNaVotacao[]> {
+      const { fonte } = await dados();
+      const registros = await fonte.registrosResumidosDoParlamentar(parlamentarId);
+      if (registros.length === 0) return [];
+      const porVotacao = new Map(
+        (await votosResumidosPorParlamentar(parlamentarId)).map((v) => [v.votacaoId, { categoria: v.categoria }]),
+      );
       return registros.map(({ votacao }) => ({ votacao, voto: porVotacao.get(votacao.id) ?? null }));
     },
     async buscarResumoVotacao(casa, idCasa) {
@@ -311,7 +667,7 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       if (!base) return null;
       if (!base.votacao.nominal) return base;
       const votos: VotoComParlamentar[] = [];
-      for (const voto of await votosDo('votacao_id', base.votacao.id)) {
+      for (const voto of await votosPorVotacao(base.votacao.id)) {
         const parlamentar = parlamentares.get(voto.parlamentarId);
         if (parlamentar) votos.push({ voto, parlamentar });
       }

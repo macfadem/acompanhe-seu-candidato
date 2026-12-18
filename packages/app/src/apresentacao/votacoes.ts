@@ -12,8 +12,8 @@ import {
   type IdTema,
   type TipoDeVotacao,
 } from '@acompanhe/pipeline/classificacao';
-import type { Casa, CategoriaVoto, Votacao, Voto } from '@acompanhe/pipeline/tipos';
-import { ehCasa } from '@/fontes/modelo';
+import type { Casa, CategoriaVoto, Voto } from '@acompanhe/pipeline/tipos';
+import { ehCasa, type Votacao } from '@/fontes/modelo';
 
 export { OUTROS_ASSUNTOS, TEMAS, temasDaVotacao, tipoDaVotacao };
 export type { IdTema, TipoDeVotacao };

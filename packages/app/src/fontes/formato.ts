@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import {
   ArquivoColetaCompleto,
-  conferirReferencias,
+  conferirReferencias as conferirReferenciasDoPipeline,
   ProposicaoArquivo,
   VotacaoArquivo,
 } from '@acompanhe/pipeline/arquivo-coleta';
@@ -18,17 +18,40 @@ export function ehLinkHttp(v: string): boolean {
 
 export const link = z.string('link precisa ser http(s)').refine(ehLinkHttp, 'link precisa ser http(s)');
 
-const VotacaoLida = VotacaoArquivo.safeExtend({
-  proposicao: ProposicaoArquivo.extend({ url: link.nullable() }).nullable(),
-  urlFonte: link,
-});
+const ProposicaoLida = ProposicaoArquivo.omit({ idCasa: true }).extend({ url: link.nullable() });
+
+const VotacaoLida = z
+  .object(VotacaoArquivo.shape)
+  .omit({ orgao: true, urlApi: true })
+  .extend({
+    proposicao: ProposicaoLida.nullable(),
+    urlFonte: link,
+  })
+  .superRefine((v, ctx) => {
+    if (v.id !== `${v.casa}:${v.idCasa}`) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['id'],
+        message: `id deve ser "${v.casa}:${v.idCasa}"`,
+      });
+    }
+    if (v.nominal && !v.secreta && v.placar === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['placar'],
+        message: 'votação nominal aberta exige placar',
+      });
+    }
+  });
 
 export const ColetaLida = ArquivoColetaCompleto.omit({ avisos: true }).extend({
   votacoes: z.array(VotacaoLida),
 });
 export type ColetaLida = z.infer<typeof ColetaLida>;
 
-export { conferirReferencias };
+export function conferirReferencias(coleta: Pick<ColetaLida, 'parlamentares' | 'votacoes' | 'votos'>): string[] {
+  return conferirReferenciasDoPipeline(coleta as Parameters<typeof conferirReferenciasDoPipeline>[0]);
+}
 
 // Na compilação: o arquivo que o pipeline grava tem tudo o que o site lê.
 type Confere<T extends true> = T;

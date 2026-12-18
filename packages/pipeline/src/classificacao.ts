@@ -5,7 +5,7 @@
  * (resumo semanal e alertas). As regras aparecem por extenso na página "Como funciona".
  */
 import { chave } from './texto.js';
-import type { Votacao } from './tipos.js';
+import type { Proposicao, Votacao } from './tipos.js';
 
 /**
  * - `decisao`: o conteúdo da proposta — texto principal, substitutivo, emenda, destaque, turno
@@ -19,7 +19,9 @@ import type { Votacao } from './tipos.js';
 export const TIPOS_DE_VOTACAO = ['decisao', 'autoridade', 'procedimento'] as const;
 export type TipoDeVotacao = (typeof TIPOS_DE_VOTACAO)[number];
 
-export type VotacaoParaClassificar = Pick<Votacao, 'descricao' | 'proposicao'>;
+export type VotacaoParaClassificar = Pick<Votacao, 'descricao'> & {
+  proposicao: Pick<Proposicao, 'ementa'> | null;
+};
 
 /** Sem acento, minúsculas e espaços simples: a forma em que todas as regras abaixo comparam. */
 export const normalizarTexto = chave;

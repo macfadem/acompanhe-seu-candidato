@@ -29,7 +29,7 @@ describe('tituloDaVotacao', () => {
 
   it('sem ano, fica só sigla e número', () => {
     const v = votacao('camara:1-1', '2026-10-01', {
-      proposicao: { sigla: 'REQ', numero: '12', ano: null, ementa: null, idCasa: null, url: null },
+      proposicao: { sigla: 'REQ', numero: '12', ano: null, ementa: null, url: null },
     });
     expect(tituloDaVotacao(v)).toBe('REQ 12');
   });
