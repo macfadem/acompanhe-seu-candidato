@@ -102,10 +102,59 @@ export const LinhaVoto = z.object({
 });
 export type LinhaVoto = z.infer<typeof LinhaVoto>;
 
+const RE_DIGITOS = /^[0-9]+$/;
+const RE_PARLAMENTAR_ID = /^(camara|senado):[0-9]+$/;
+
+export const LinhaCandidatoTse = z
+  .object({
+    sq_candidato: z.string().regex(RE_DIGITOS, 'sq_candidato deve conter apenas dígitos'),
+    ano: z.number().int().min(2018).max(2100),
+    cargo: z.enum(['deputado_federal', 'senador']),
+    uf,
+    numero: z.number().int().min(1),
+    nome_urna: z.string().min(1),
+    nome_civil: z.string().min(1),
+    partido: z.string().min(1),
+    federacao: z.string().nullable(),
+    cd_situacao_totalizacao: z.number().int().nullable(),
+    situacao_totalizacao: z.string().nullable(),
+    gerado_em_tse: z.string().min(1),
+  })
+  .superRefine((linha, ctx) => {
+    if ((linha.cd_situacao_totalizacao === null) !== (linha.situacao_totalizacao === null)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [linha.cd_situacao_totalizacao === null ? 'cd_situacao_totalizacao' : 'situacao_totalizacao'],
+        message: 'cd_situacao_totalizacao e situacao_totalizacao devem ser ambos nulos ou ambos preenchidos',
+      });
+    }
+  });
+export type LinhaCandidatoTse = z.infer<typeof LinhaCandidatoTse>;
+
+export const LinhaVinculoParlamentar = z
+  .object({
+    sq_candidato: z.string().regex(RE_DIGITOS, 'sq_candidato deve conter apenas dígitos'),
+    parlamentar_id: z.string().regex(RE_PARLAMENTAR_ID, 'parlamentar_id deve ser "camara:<dígitos>" ou "senado:<dígitos>"'),
+    casa,
+    metodo: z.enum(['nome_civil_uf', 'manual']),
+  })
+  .superRefine((linha, ctx) => {
+    if (!linha.parlamentar_id.startsWith(`${linha.casa}:`)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['parlamentar_id'],
+        message: `parlamentar_id deve começar com "${linha.casa}:"`,
+      });
+    }
+  });
+export type LinhaVinculoParlamentar = z.infer<typeof LinhaVinculoParlamentar>;
+
 export const COLUNAS = {
   parlamentar: Object.keys(LinhaParlamentar.shape).join(','),
   votacao: Object.keys(LinhaVotacao.shape).join(','),
   voto: Object.keys(LinhaVoto.shape).join(','),
+  candidato_tse: Object.keys(LinhaCandidatoTse.shape).join(','),
+  vinculo_parlamentar: Object.keys(LinhaVinculoParlamentar.shape).join(','),
 } as const;
 
 export function parlamentarDaLinha(l: LinhaParlamentar): Parlamentar {

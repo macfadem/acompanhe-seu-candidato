@@ -271,6 +271,65 @@ describe('gravação dos candidatos (Postgres em memória com as migrações)', 
     expect(await contar(db, 'candidato_tse', 'situacao_totalizacao is null')).toBe(1);
   });
 
+  it('arquivo mais novo atualiza todas as 11 colunas mutáveis e preserva foto_url', async () => {
+    const { candidatos } = lerCandidatos(texto);
+    const original = candidatos[0]!;
+    const fotoUrl = 'https://example.invalid/fotos/130000000001.jpg';
+    await db.query('update public.candidato_tse set foto_url = $1 where sq_candidato = $2', [fotoUrl, original.sqCandidato]);
+
+    const atualizado = {
+      sqCandidato: original.sqCandidato,
+      ano: 2030,
+      cargo: 'senador' as const,
+      uf: 'SP',
+      numero: 555,
+      nomeUrna: 'ANA ATUALIZADA',
+      nomeCivil: 'ANA SOCIAL ATUALIZADA',
+      partido: 'PXB',
+      federacao: 'FED Z',
+      cdSituacaoTotalizacao: 1,
+      situacaoTotalizacao: 'ELEITO',
+      geradoEmTse: '2026-10-08T14:30:00',
+    };
+
+    expect(await gravarCandidatos(db, [atualizado])).toEqual({ novos: 0, atualizados: 1, mantidos: 0 });
+
+    const { rows } = await db.query(
+      `select
+        sq_candidato,
+        ano,
+        cargo,
+        uf,
+        numero,
+        nome_urna,
+        nome_civil,
+        partido,
+        federacao,
+        cd_situacao_totalizacao,
+        situacao_totalizacao,
+        to_char(gerado_em_tse, 'YYYY-MM-DD"T"HH24:MI:SS') as gerado_em_tse,
+        foto_url
+      from public.candidato_tse
+      where sq_candidato = $1`,
+      [original.sqCandidato],
+    );
+    expect(rows[0]).toEqual({
+      sq_candidato: original.sqCandidato,
+      ano: 2030,
+      cargo: 'senador',
+      uf: 'SP',
+      numero: 555,
+      nome_urna: 'ANA ATUALIZADA',
+      nome_civil: 'ANA SOCIAL ATUALIZADA',
+      partido: 'PXB',
+      federacao: 'FED Z',
+      cd_situacao_totalizacao: 1,
+      situacao_totalizacao: 'ELEITO',
+      gerado_em_tse: '2026-10-08T14:30:00',
+      foto_url: fotoUrl,
+    });
+  });
+
   it('visitante anônimo lê, mas não escreve', async () => {
     await db.exec('set role anon');
     try {

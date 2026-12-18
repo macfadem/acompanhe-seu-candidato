@@ -1,13 +1,14 @@
 import { type ConexaoSql, emLotes, TAMANHO_LOTE_PADRAO, type TipoColunaPg } from '../gravar.js';
+import type { LinhaVinculoParlamentar } from '../linhas.js';
 import { emTransacao } from '../transacao.js';
 import type { Vinculo } from './casar.js';
 
-const COLUNAS_VINCULO_PARLAMENTAR = {
+const COLUNAS_VINCULO_PARLAMENTAR: Record<keyof LinhaVinculoParlamentar, TipoColunaPg> = {
   sq_candidato: 'text',
   parlamentar_id: 'text',
   casa: 'text',
   metodo: 'text',
-} satisfies Record<string, TipoColunaPg>;
+};
 
 /**
  * Substitui os vínculos dos candidatos do ano numa transação (tudo ou nada). As listas
@@ -27,7 +28,7 @@ export async function gravarVinculos(
         returning sq_candidato`,
       [ano],
     );
-    const linhas = vinculos.map((v) => ({
+    const linhas: LinhaVinculoParlamentar[] = vinculos.map((v) => ({
       sq_candidato: v.sqCandidato,
       parlamentar_id: v.parlamentarId,
       casa: v.casa,

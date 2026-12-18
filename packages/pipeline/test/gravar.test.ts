@@ -1,7 +1,8 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { normalizarVotacaoCamara } from '../src/camara.js';
-import { type ConexaoSql, gravarColeta } from '../src/gravar.js';
+import { type ConexaoSql, gravarColeta, sqlUpsert, type TipoColunaPg } from '../src/gravar.js';
+import type { LinhaCandidatoTse, LinhaVinculoParlamentar } from '../src/linhas.js';
 import { normalizarRespostaSenado, RespostaVotacoesSenado } from '../src/senado.js';
 import type { Coleta } from '../src/tipos.js';
 import { gravarCandidatos } from '../src/tse/gravar-candidatos.js';
@@ -107,21 +108,165 @@ describe('gravarColeta (Postgres em memória com as migrações)', () => {
     expect(await contar(db, 'voto', `categoria = 'secreto' and valor_original is null`)).toBe(3);
   });
 
-  it('partido/UF só mudam com informação mais recente', async () => {
+  it('partido/UF só mudam com informação mais recente e atualiza todas as 4 colunas mutáveis de parlamentar', async () => {
     await gravarColeta(db, coletaSenado()); // referência: 16/06/2026
     const antiga = coletaSenado();
     const alan = antiga.parlamentares.find((p) => p.id === 'senado:5672')!;
+    alan.nome = 'Nome Antigo';
     alan.partido = 'PARTIDO_ANTIGO';
+    alan.uf = 'RJ';
     alan.referenciaData = '2026-06-01';
     await gravarColeta(db, antiga);
     expect(await contar(db, 'parlamentar', `id = 'senado:5672' and partido = 'REPUBLICANOS'`)).toBe(1);
 
     const nova = coletaSenado();
     const alanNovo = nova.parlamentares.find((p) => p.id === 'senado:5672')!;
+    alanNovo.nome = 'Alan Rick Atualizado';
     alanNovo.partido = 'PARTIDO_NOVO';
+    alanNovo.uf = 'DF';
     alanNovo.referenciaData = '2026-07-01';
     await gravarColeta(db, nova);
-    expect(await contar(db, 'parlamentar', `id = 'senado:5672' and partido = 'PARTIDO_NOVO'`)).toBe(1);
+
+    const { rows } = await db.query<{
+      id: string;
+      casa: string;
+      id_casa: string;
+      nome: string;
+      partido: string | null;
+      uf: string | null;
+      referencia_data: string;
+    }>(
+      `select id, casa, id_casa, nome, partido, uf, referencia_data::text as referencia_data
+       from public.parlamentar
+       where id = 'senado:5672'`,
+    );
+    expect(rows[0]).toEqual({
+      id: 'senado:5672',
+      casa: 'senado',
+      id_casa: '5672',
+      nome: 'Alan Rick Atualizado',
+      partido: 'PARTIDO_NOVO',
+      uf: 'DF',
+      referencia_data: '2026-07-01',
+    });
+  });
+
+  it('atualiza todas as 18 colunas mutáveis de votacao no upsert', async () => {
+    const inicial: Coleta = {
+      parlamentares: [],
+      votacoes: [
+        {
+          id: 'camara:888-1',
+          casa: 'camara',
+          idCasa: '888-1',
+          data: '2026-06-10',
+          dataHora: '2026-06-10T10:00:00',
+          orgao: 'CCJC',
+          descricao: 'Descrição inicial',
+          resultado: 'rejeitada',
+          secreta: false,
+          nominal: false,
+          proposicao: {
+            sigla: 'PL',
+            numero: '10',
+            ano: 2025,
+            ementa: 'Ementa inicial',
+            idCasa: '111',
+            url: 'https://example.invalid/prop/1',
+          },
+          placar: { sim: 10, nao: 20, abstencao: 3 },
+          urlFonte: 'https://example.invalid/fonte/1',
+          urlApi: 'https://example.invalid/api/1',
+        },
+      ],
+      votos: [],
+      avisos: [],
+    };
+    const primeira = await gravarColeta(db, inicial);
+    expect(primeira).toMatchObject({ votacoesNovas: 1, votacoesAtualizadas: 0, votacoesMantidas: 0 });
+
+    const atualizada: Coleta = {
+      parlamentares: [],
+      votacoes: [
+        {
+          id: 'camara:888-1',
+          casa: 'camara',
+          idCasa: '888-1',
+          data: '2026-06-20',
+          dataHora: '2026-06-20T18:45:30',
+          orgao: 'PLEN',
+          descricao: 'Descrição atualizada',
+          resultado: 'aprovada',
+          secreta: true,
+          nominal: true,
+          proposicao: {
+            sigla: 'PEC',
+            numero: '45',
+            ano: 2026,
+            ementa: 'Ementa atualizada',
+            idCasa: '222',
+            url: 'https://example.invalid/prop/2',
+          },
+          placar: { sim: 250, nao: 150, abstencao: 12 },
+          urlFonte: 'https://example.invalid/fonte/2',
+          urlApi: 'https://example.invalid/api/2',
+        },
+      ],
+      votos: [],
+      avisos: [],
+    };
+    const segunda = await gravarColeta(db, atualizada);
+    expect(segunda).toMatchObject({ votacoesNovas: 0, votacoesAtualizadas: 1, votacoesMantidas: 0 });
+
+    const { rows } = await db.query(
+      `select
+        id,
+        casa,
+        id_casa,
+        data::text as data,
+        to_char(data_hora, 'YYYY-MM-DD"T"HH24:MI:SS') as data_hora,
+        orgao,
+        descricao,
+        resultado,
+        secreta,
+        nominal,
+        proposicao_sigla,
+        proposicao_numero,
+        proposicao_ano,
+        proposicao_ementa,
+        proposicao_id_casa,
+        proposicao_url,
+        placar_sim,
+        placar_nao,
+        placar_abstencao,
+        url_fonte,
+        url_api
+      from public.votacao
+      where id = 'camara:888-1'`,
+    );
+    expect(rows[0]).toEqual({
+      id: 'camara:888-1',
+      casa: 'camara',
+      id_casa: '888-1',
+      data: '2026-06-20',
+      data_hora: '2026-06-20T18:45:30',
+      orgao: 'PLEN',
+      descricao: 'Descrição atualizada',
+      resultado: 'aprovada',
+      secreta: true,
+      nominal: true,
+      proposicao_sigla: 'PEC',
+      proposicao_numero: '45',
+      proposicao_ano: 2026,
+      proposicao_ementa: 'Ementa atualizada',
+      proposicao_id_casa: '222',
+      proposicao_url: 'https://example.invalid/prop/2',
+      placar_sim: 250,
+      placar_nao: 150,
+      placar_abstencao: 12,
+      url_fonte: 'https://example.invalid/fonte/2',
+      url_api: 'https://example.invalid/api/2',
+    });
   });
 
   it('usa unnest tipado com 1 parâmetro por coluna e envia mais de 1.000 linhas em um único lote', async () => {
@@ -235,5 +380,58 @@ describe('gravarColeta (Postgres em memória com as migrações)', () => {
     consultas.length = 0;
     expect(await gravarCandidatos(espiao, [])).toEqual({ novos: 0, atualizados: 0, mantidos: 0 });
     expect(consultas.filter((c) => c.sql.startsWith('insert into '))).toHaveLength(0);
+  });
+});
+
+describe('sqlUpsert', () => {
+  const colunasExemplo = {
+    id: 'text',
+    casa: 'text',
+    nome: 'text',
+    partido: 'text',
+  } as const satisfies Record<string, TipoColunaPg>;
+
+  it('deriva atribuições de colunas mutáveis, extras, where e returning', () => {
+    const sql = sqlUpsert(colunasExemplo, {
+      conflito: ['id'],
+      imutaveis: ['casa'],
+      extras: { atualizado_em: 'now()' },
+      onde: 'excluded.nome <> public.exemplo.nome',
+      retornando: '(xmax = 0) as novo',
+    });
+    expect(sql).toBe(
+      'on conflict (id) do update set nome = excluded.nome, partido = excluded.partido, atualizado_em = now() where excluded.nome <> public.exemplo.nome returning (xmax = 0) as novo',
+    );
+  });
+
+  it('rejeita colunas desconhecidas em conflito/imutaveis (tempo de compilação e execução) e mapas incompletos', () => {
+    expect(() =>
+      sqlUpsert(colunasExemplo, {
+        // @ts-expect-error coluna inexistente em conflito
+        conflito: ['nao_existe'],
+      }),
+    ).toThrow(/coluna desconhecida/);
+
+    expect(() =>
+      sqlUpsert(colunasExemplo, {
+        conflito: ['id'],
+        // @ts-expect-error coluna inexistente em imutaveis
+        imutaveis: ['nao_existe'],
+      }),
+    ).toThrow(/coluna desconhecida/);
+
+    // Verificação em tempo de compilação: mapas de colunas devem espelhar exatamente Linha*.
+    // @ts-expect-error faltam chaves de LinhaCandidatoTse
+    const _candidatoIncompleto: Record<keyof LinhaCandidatoTse, TipoColunaPg> = { sq_candidato: 'text' };
+    const _vinculoComExtra: Record<keyof LinhaVinculoParlamentar, TipoColunaPg> = {
+      sq_candidato: 'text',
+      parlamentar_id: 'text',
+      casa: 'text',
+      metodo: 'text',
+      // @ts-expect-error chave extra não pertence a LinhaVinculoParlamentar
+      extra: 'text',
+    };
+    expect(_candidatoIncompleto).toBeDefined();
+    expect(_vinculoComExtra).toBeDefined();
   });
 });

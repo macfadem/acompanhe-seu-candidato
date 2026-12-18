@@ -4,7 +4,9 @@ import { z } from 'zod';
 import { ArquivoColetaCompleto } from '../src/arquivo-coleta.js';
 import {
   COLUNAS,
+  LinhaCandidatoTse,
   LinhaParlamentar,
+  LinhaVinculoParlamentar,
   LinhaVotacao,
   LinhaVoto,
   paraLinhasBanco,
@@ -65,6 +67,28 @@ const linhaVotoValido: LinhaVoto = {
   motivo: null,
   partido: 'PEX',
   uf: 'SP',
+};
+
+const linhaCandidatoTseValida: LinhaCandidatoTse = {
+  sq_candidato: '130000000001',
+  ano: 2026,
+  cargo: 'deputado_federal',
+  uf: 'MG',
+  numero: 1111,
+  nome_urna: 'ANA DA SAÚDE',
+  nome_civil: 'ANA FICTÍCIA DE SOUZA',
+  partido: 'PXA',
+  federacao: 'FED X',
+  cd_situacao_totalizacao: 2,
+  situacao_totalizacao: 'ELEITO POR QP',
+  gerado_em_tse: '2026-10-07T09:59:27',
+};
+
+const linhaVinculoValido: LinhaVinculoParlamentar = {
+  sq_candidato: '130000000001',
+  parlamentar_id: 'camara:1001',
+  casa: 'camara',
+  metodo: 'nome_civil_uf',
 };
 
 describe('esquemas estritos de linhas (espelham CHECKs do Postgres)', () => {
@@ -134,6 +158,87 @@ describe('esquemas estritos de linhas (espelham CHECKs do Postgres)', () => {
     const ufExtenso = LinhaVoto.safeParse({ ...linhaVotoValido, uf: 'SAO PAULO' });
     expect(ufExtenso.success).toBe(false);
     expect(ufExtenso.error?.issues[0]?.path).toEqual(['uf']);
+  });
+
+  it('LinhaCandidatoTse valida todas as restrições da migração candidato_tse (e exclui foto_url)', () => {
+    expect(LinhaCandidatoTse.safeParse(linhaCandidatoTseValida).success).toBe(true);
+    expect(
+      LinhaCandidatoTse.safeParse({
+        ...linhaCandidatoTseValida,
+        cargo: 'senador',
+        federacao: null,
+        cd_situacao_totalizacao: null,
+        situacao_totalizacao: null,
+      }).success,
+    ).toBe(true);
+
+    expect(COLUNAS.candidato_tse.split(',')).toEqual([
+      'sq_candidato',
+      'ano',
+      'cargo',
+      'uf',
+      'numero',
+      'nome_urna',
+      'nome_civil',
+      'partido',
+      'federacao',
+      'cd_situacao_totalizacao',
+      'situacao_totalizacao',
+      'gerado_em_tse',
+    ]);
+    expect(COLUNAS.candidato_tse).not.toContain('foto_url');
+
+    const casosInvalidos: Array<[string, Partial<Record<keyof LinhaCandidatoTse, unknown>>, string]> = [
+      ['sq_candidato não numérico', { sq_candidato: 'abc123' }, 'sq_candidato'],
+      ['sq_candidato vazio', { sq_candidato: '' }, 'sq_candidato'],
+      ['ano abaixo de 2018', { ano: 2017 }, 'ano'],
+      ['ano acima de 2100', { ano: 2101 }, 'ano'],
+      ['cargo inválido', { cargo: 'governador' }, 'cargo'],
+      ['uf minúscula', { uf: 'mg' }, 'uf'],
+      ['numero zero', { numero: 0 }, 'numero'],
+      ['numero negativo', { numero: -10 }, 'numero'],
+      ['nome_urna vazio', { nome_urna: '' }, 'nome_urna'],
+      ['nome_civil vazio', { nome_civil: '' }, 'nome_civil'],
+      ['partido vazio', { partido: '' }, 'partido'],
+      ['gerado_em_tse vazio', { gerado_em_tse: '' }, 'gerado_em_tse'],
+      ['só cd_situacao_totalizacao nulo', { cd_situacao_totalizacao: null }, 'cd_situacao_totalizacao'],
+      ['só situacao_totalizacao nula', { situacao_totalizacao: null }, 'situacao_totalizacao'],
+    ];
+
+    for (const [rotulo, override, campo] of casosInvalidos) {
+      const resultado = LinhaCandidatoTse.safeParse({ ...linhaCandidatoTseValida, ...override });
+      expect(resultado.success, rotulo).toBe(false);
+      expect(resultado.error?.issues[0]?.path, rotulo).toEqual([campo]);
+    }
+  });
+
+  it('LinhaVinculoParlamentar valida todas as restrições da migração vinculo_parlamentar', () => {
+    expect(LinhaVinculoParlamentar.safeParse(linhaVinculoValido).success).toBe(true);
+    expect(
+      LinhaVinculoParlamentar.safeParse({
+        ...linhaVinculoValido,
+        parlamentar_id: 'senado:5001',
+        casa: 'senado',
+        metodo: 'manual',
+      }).success,
+    ).toBe(true);
+
+    expect(COLUNAS.vinculo_parlamentar.split(',')).toEqual(['sq_candidato', 'parlamentar_id', 'casa', 'metodo']);
+
+    const casosInvalidos: Array<[string, Partial<Record<keyof LinhaVinculoParlamentar, unknown>>, string]> = [
+      ['sq_candidato inválido', { sq_candidato: 'abc' }, 'sq_candidato'],
+      ['parlamentar_id sem prefixo', { parlamentar_id: '1001' }, 'parlamentar_id'],
+      ['parlamentar_id não numérico', { parlamentar_id: 'camara:abc' }, 'parlamentar_id'],
+      ['casa inválida', { casa: 'assembleia' }, 'casa'],
+      ['metodo inválido', { metodo: 'automatico' }, 'metodo'],
+      ['parlamentar_id divergente da casa', { casa: 'senado', parlamentar_id: 'camara:1001' }, 'parlamentar_id'],
+    ];
+
+    for (const [rotulo, override, campo] of casosInvalidos) {
+      const resultado = LinhaVinculoParlamentar.safeParse({ ...linhaVinculoValido, ...override });
+      expect(resultado.success, rotulo).toBe(false);
+      expect(resultado.error?.issues[0]?.path, rotulo).toEqual([campo]);
+    }
   });
 
   it('ArquivoColetaCompleto aplica as mesmas restrições de uf, id e placar antes da gravação', () => {
