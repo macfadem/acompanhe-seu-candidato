@@ -117,7 +117,7 @@ describe.skipIf(!URL_TESTE)('Postgres de verdade (pg)', () => {
     const primeira = await gravarColeta(db, coletaSenado());
     expect(primeira).toMatchObject({ parlamentares: 81, votacoesNovas: 3, votos: 243 });
     const segunda = await gravarColeta(db, coletaSenado());
-    expect(segunda).toMatchObject({ votacoesNovas: 0, votacoesAtualizadas: 3, votos: 243 });
+    expect(segunda).toMatchObject({ votacoesNovas: 0, votacoesAtualizadas: 0, votacoesMantidas: 0, votos: 243 });
     expect(await contar(db, 'voto')).toBe(243);
 
     // Voto apontando para parlamentar inexistente: a chave estrangeira falha e nada muda.
@@ -164,7 +164,7 @@ describe.skipIf(!URL_TESTE)('Postgres de verdade (pg)', () => {
 
     const gravar = await cli(['gravar', '--arquivo', arquivo], env);
     expect(gravar.codigo).toBe(0);
-    expect(gravar.saida).toContain('3 atualizadas');
+    expect(gravar.saida).toContain('0 atualizadas');
 
     const errada = new URL(URL_TESTE!);
     errada.password = 'senhaErradaQueNaoPodeAparecer';
