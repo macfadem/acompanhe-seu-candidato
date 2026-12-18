@@ -5,8 +5,9 @@
  *
  * Como lê: parlamentares e votações (alguns milhares de linhas) ficam em memória por alguns
  * minutos e passam pelas mesmas regras de validação, tipo e tema da fonte do arquivo
- * (`criarFonteDaColeta`). Os votos, que são a maior tabela, vêm sob demanda: os de um
- * parlamentar ou os de uma votação.
+ * (`criarFonteDaColeta`). Os votos, que são a maior tabela, vêm sob demanda — os de um
+ * parlamentar ou os de uma votação — com cache LRU limitado, revalidação em segundo plano (SWR)
+ * e coalescência de requisições simultâneas.
  */
 import { lerTextoLimitado, MAX_BYTES_PADRAO } from '@acompanhe/pipeline/http';
 import {
@@ -130,7 +131,7 @@ export interface OpcoesDoSupabase {
   /** Para os testes: troca a rede e o relógio. */
   fetch?: typeof fetch;
   agora?: () => number;
-  /** Quanto tempo parlamentares e votações ficam em memória. Padrão: 5 minutos. */
+  /** Quanto tempo parlamentares, votações e listas de votos ficam válidos em memória. Padrão: 5 minutos. */
   validadeEmMs?: number;
   /** Espera inicial antes de tentar atualizar de novo após uma falha em segundo plano. Padrão: 30 segundos. */
   esperaAposFalhaEmMs?: number;
@@ -142,10 +143,13 @@ export interface OpcoesDoSupabase {
   tamanhoDaPagina?: number;
   /** Limite máximo em bytes por página de resposta do PostgREST (padrão: 10 MiB). */
   maxBytesPorPagina?: number;
+  /** Máximo de listas de votos (por parlamentar ou votação) mantidas em memória (LRU). Padrão: 256. */
+  maxEntradasDeVotos?: number;
 }
 
 const LIMITE_DE_PAGINAS = 1000;
 const ordemDaCasa = { camara: 0, senado: 1 } as const;
+const MAX_ENTRADAS_DE_VOTOS_PADRAO = 256;
 
 function conferirLimite(limite: number): void {
   if (!Number.isInteger(limite) || limite < 1) throw new RangeError(`limite inválido: ${limite}`);
@@ -160,7 +164,9 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   const agendarEmSegundoPlano = opcoes.agendarEmSegundoPlano;
   const tamanho = opcoes.tamanhoDaPagina ?? 1000;
   const maxBytesPorPagina = opcoes.maxBytesPorPagina ?? MAX_BYTES_PADRAO;
+  const maxEntradasDeVotos = opcoes.maxEntradasDeVotos ?? MAX_ENTRADAS_DE_VOTOS_PADRAO;
   conferirLimite(maxBytesPorPagina);
+  conferirLimite(maxEntradasDeVotos);
   const origem: OrigemDosDados = { tipo: 'supabase', url: config.url };
 
   // A chave publicável vai só em `apikey`; a legada (JWT `anon`) também no Authorization.
@@ -213,6 +219,22 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
     return r.data;
   };
 
+  function calcularAtrasoDeFalha(falhas: number): number {
+    return esperaAposFalha <= 0 ? 0 : Math.min(esperaAposFalha * 2 ** Math.min(falhas - 1, 30), maxEsperaAposFalha);
+  }
+
+  function agendarTarefaEmSegundoPlano(tarefa: Promise<void>): void {
+    if (!agendarEmSegundoPlano) return;
+    try {
+      agendarEmSegundoPlano(() => tarefa);
+    } catch (erro) {
+      if (!ehErroForaDeEscopoDeRequisicao(erro)) {
+        console.error('Supabase: falha inesperada ao agendar atualização em segundo plano:', erro);
+      }
+      // Fora de um escopo de requisição (ex.: testes ou scripts), a atualização segue em memória.
+    }
+  }
+
   /**
    * Cache em memória independente por tabela: no início a frio bloqueia até carregar; depois da
    * primeira carga, devolve os dados em cache sem bloquear e dispara no máximo uma atualização em
@@ -245,22 +267,9 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
         .then(() => undefined)
         .catch(() => {
           falhasConsecutivas += 1;
-          const atraso =
-            esperaAposFalha <= 0
-              ? 0
-              : Math.min(esperaAposFalha * 2 ** Math.min(falhasConsecutivas - 1, 30), maxEsperaAposFalha);
-          proximaTentativa = agora() + atraso;
+          proximaTentativa = agora() + calcularAtrasoDeFalha(falhasConsecutivas);
         });
-      if (agendarEmSegundoPlano) {
-        try {
-          agendarEmSegundoPlano(() => tarefa);
-        } catch (erro) {
-          if (!ehErroForaDeEscopoDeRequisicao(erro)) {
-            console.error('Supabase: falha inesperada ao agendar atualização em segundo plano:', erro);
-          }
-          // Fora de um escopo de requisição (ex.: testes ou scripts), a atualização segue em memória.
-        }
-      }
+      agendarTarefaEmSegundoPlano(tarefa);
     }
 
     return async function obter(): Promise<T> {
@@ -319,10 +328,83 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
     };
   });
 
-  async function votosDo(coluna: 'parlamentar_id' | 'votacao_id', id: string): Promise<Voto[]> {
+  interface EntradaDeVotos {
+    quando: number;
+    votos: readonly Voto[];
+    falhasConsecutivas: number;
+    proximaTentativa: number;
+  }
+  const cacheVotos = new Map<string, EntradaDeVotos>();
+  const votosCarregando = new Map<string, Promise<readonly Voto[]>>();
+
+  async function lerVotosValidados(coluna: 'parlamentar_id' | 'votacao_id', id: string): Promise<readonly Voto[]> {
     const ordem = coluna === 'parlamentar_id' ? 'votacao_id' : 'parlamentar_id';
     const brutos = await lerTabela('voto', `&${coluna}=eq.${encodeURIComponent(id)}`, ordem);
     return votosDasLinhas(brutos) ?? lerLinhas(linhasVoto, 'voto', brutos).map(votoDaLinha);
+  }
+
+  function gravarCacheDeVotos(chave: string, votos: readonly Voto[]): void {
+    cacheVotos.delete(chave);
+    cacheVotos.set(chave, {
+      quando: agora(),
+      votos,
+      falhasConsecutivas: 0,
+      proximaTentativa: -Infinity,
+    });
+    while (cacheVotos.size > maxEntradasDeVotos) {
+      const maisAntiga = cacheVotos.keys().next().value;
+      if (maisAntiga === undefined) break;
+      cacheVotos.delete(maisAntiga);
+    }
+  }
+
+  function iniciarCarregamentoDeVotos(
+    chave: string,
+    coluna: 'parlamentar_id' | 'votacao_id',
+    id: string,
+  ): Promise<readonly Voto[]> {
+    const emAndamento = votosCarregando.get(chave);
+    if (emAndamento) return emAndamento;
+    const promessa = lerVotosValidados(coluna, id)
+      .then((votos) => {
+        gravarCacheDeVotos(chave, votos);
+        return votos;
+      })
+      .finally(() => {
+        if (votosCarregando.get(chave) === promessa) votosCarregando.delete(chave);
+      });
+    votosCarregando.set(chave, promessa);
+    return promessa;
+  }
+
+  function atualizarVotosEmSegundoPlano(
+    chave: string,
+    coluna: 'parlamentar_id' | 'votacao_id',
+    id: string,
+  ): void {
+    const tarefa = iniciarCarregamentoDeVotos(chave, coluna, id)
+      .then(() => undefined)
+      .catch(() => {
+        const atual = cacheVotos.get(chave);
+        if (!atual) return;
+        atual.falhasConsecutivas += 1;
+        atual.proximaTentativa = agora() + calcularAtrasoDeFalha(atual.falhasConsecutivas);
+      });
+    agendarTarefaEmSegundoPlano(tarefa);
+  }
+
+  async function votosDo(coluna: 'parlamentar_id' | 'votacao_id', id: string): Promise<readonly Voto[]> {
+    const chave = `${coluna}:${id}`;
+    const entrada = cacheVotos.get(chave);
+    if (!entrada) return await iniciarCarregamentoDeVotos(chave, coluna, id);
+    // Promove a entrada para mais recentemente usada (LRU).
+    cacheVotos.delete(chave);
+    cacheVotos.set(chave, entrada);
+    if (agora() - entrada.quando < validade) return entrada.votos;
+    if (!votosCarregando.has(chave) && agora() >= entrada.proximaTentativa) {
+      atualizarVotosEmSegundoPlano(chave, coluna, id);
+    }
+    return entrada.votos;
   }
 
   return {

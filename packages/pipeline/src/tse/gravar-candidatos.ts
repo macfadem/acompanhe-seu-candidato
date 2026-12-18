@@ -1,4 +1,5 @@
-import { type ConexaoSql, emLotes, TAMANHO_LOTE_PADRAO, type TipoColunaPg } from '../gravar.js';
+import { type ConexaoSql, emLotes, sqlUpsert, TAMANHO_LOTE_PADRAO, type TipoColunaPg } from '../gravar.js';
+import type { LinhaCandidatoTse } from '../linhas.js';
 import { emTransacao } from '../transacao.js';
 import type { CandidatoTse } from './candidatos.js';
 
@@ -9,7 +10,7 @@ export interface ResultadoCandidatos {
   mantidos: number;
 }
 
-const COLUNAS_CANDIDATO_TSE = {
+const COLUNAS_CANDIDATO_TSE: Record<keyof LinhaCandidatoTse, TipoColunaPg> = {
   sq_candidato: 'text',
   ano: 'smallint',
   cargo: 'text',
@@ -22,25 +23,15 @@ const COLUNAS_CANDIDATO_TSE = {
   cd_situacao_totalizacao: 'smallint',
   situacao_totalizacao: 'text',
   gerado_em_tse: 'timestamp',
-} satisfies Record<string, TipoColunaPg>;
+};
 
 /** Atualiza só com arquivo igual ou mais novo (o TSE regera o arquivo várias vezes por dia). */
-const ATUALIZA_CANDIDATO = `
-  on conflict (sq_candidato) do update set
-    ano = excluded.ano,
-    cargo = excluded.cargo,
-    uf = excluded.uf,
-    numero = excluded.numero,
-    nome_urna = excluded.nome_urna,
-    nome_civil = excluded.nome_civil,
-    partido = excluded.partido,
-    federacao = excluded.federacao,
-    cd_situacao_totalizacao = excluded.cd_situacao_totalizacao,
-    situacao_totalizacao = excluded.situacao_totalizacao,
-    gerado_em_tse = excluded.gerado_em_tse,
-    atualizado_em = now()
-  where excluded.gerado_em_tse >= public.candidato_tse.gerado_em_tse
-  returning (xmax = 0) as novo`;
+const ATUALIZA_CANDIDATO = sqlUpsert(COLUNAS_CANDIDATO_TSE, {
+  conflito: ['sq_candidato'],
+  extras: { atualizado_em: 'now()' },
+  onde: 'excluded.gerado_em_tse >= public.candidato_tse.gerado_em_tse',
+  retornando: '(xmax = 0) as novo',
+});
 
 /** Grava os candidatos numa transação (tudo ou nada); pode repetir sem duplicar. Não mexe em foto_url. */
 export async function gravarCandidatos(
@@ -48,7 +39,7 @@ export async function gravarCandidatos(
   candidatos: readonly CandidatoTse[],
   opcoes: { tamanhoLote?: number } = {},
 ): Promise<ResultadoCandidatos> {
-  const linhas = candidatos.map((c) => ({
+  const linhas: LinhaCandidatoTse[] = candidatos.map((c) => ({
     sq_candidato: c.sqCandidato,
     ano: c.ano,
     cargo: c.cargo,

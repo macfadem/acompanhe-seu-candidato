@@ -12,11 +12,11 @@
     "packages/*"
   ],
   "scripts": {
-    "build:pacotes": "npm run build -w @acompanhe/pipeline -w @acompanhe/colinha",
+    "build:pacotes": "npm run build -w @acompanhe/dominio && npm run build -w @acompanhe/pipeline -w @acompanhe/colinha",
     "lint": "biome lint --error-on-warnings .",
-    "typecheck:only": "npm run typecheck -w @acompanhe/pipeline -w @acompanhe/colinha && npm run typecheck:only -w @acompanhe/app",
+    "typecheck:only": "npm run typecheck -w @acompanhe/dominio -w @acompanhe/pipeline -w @acompanhe/colinha && npm run typecheck:only -w @acompanhe/app",
     "typecheck": "npm run build:pacotes && npm run typecheck:only",
-    "test:only": "npm test -w @acompanhe/pipeline -w @acompanhe/colinha && npm run test:only -w @acompanhe/app",
+    "test:only": "npm test -w @acompanhe/dominio -w @acompanhe/pipeline -w @acompanhe/colinha && npm run test:only -w @acompanhe/app",
     "test": "npm run build:pacotes && npm run test:only",
     "votacoes": "npm run votacoes -w @acompanhe/pipeline --",
     "spike:noticias": "npm run spike:noticias -w @acompanhe/pipeline --",
