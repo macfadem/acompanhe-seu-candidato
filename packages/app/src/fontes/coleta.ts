@@ -138,7 +138,16 @@ export function criarFonteDaColeta(
     const parlamentar = porId.get(voto.parlamentarId);
     if (!parlamentar) continue;
     const lista = votosPorVotacao.get(voto.votacaoId) ?? [];
-    lista.push({ voto, parlamentar });
+    lista.push({
+      voto: {
+        votacaoId: voto.votacaoId,
+        parlamentarId: voto.parlamentarId,
+        categoria: voto.categoria,
+        partido: voto.partido,
+        uf: voto.uf,
+      },
+      parlamentar,
+    });
     votosPorVotacao.set(voto.votacaoId, lista);
   }
   for (const lista of votosPorVotacao.values()) {
@@ -240,6 +249,18 @@ export function criarFonteDaColeta(
         // "sem registro" faria parecer falta (com dados reais, a maioria das votações é simbólica).
         .filter((v) => v.casa === parlamentar.casa && v.nominal)
         .map((votacao) => ({ votacao, voto: votoPorVotacao.get(votacao.id) ?? null }))
+        .reverse();
+    },
+    async registrosResumidosDoParlamentar(parlamentarId) {
+      const parlamentar = porId.get(parlamentarId);
+      if (!parlamentar) return [];
+      const votoPorVotacao = new Map((votosPorParlamentar.get(parlamentarId) ?? []).map((i) => [i.votacao.id, i.voto]));
+      return maisRecentes
+        .filter((v) => v.casa === parlamentar.casa && v.nominal)
+        .map((votacao) => {
+          const voto = votoPorVotacao.get(votacao.id);
+          return { votacao, voto: voto ? { categoria: voto.categoria } : null };
+        })
         .reverse();
     },
     async listarVotacoes({ limite = LIMITE_PADRAO, deslocamento = 0, casa, tipos, tema, busca, contarSemTipos = false } = {}) {

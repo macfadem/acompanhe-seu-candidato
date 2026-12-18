@@ -1,4 +1,5 @@
-import type { Parlamentar, Placar, Votacao } from '@acompanhe/pipeline/tipos';
+import type { Parlamentar, Placar } from '@acompanhe/pipeline/tipos';
+import type { Votacao } from '@/fontes/modelo';
 
 /**
  * "2026-06-01" → "01/06/2026". Trabalha só com o texto, de propósito: `new Date('2026-06-01')`

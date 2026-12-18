@@ -11,7 +11,6 @@ const senado = votacao('senado:7990001', '2026-10-29', {
     numero: '120',
     ano: 2026,
     ementa: 'Ementa sintética.',
-    idCasa: '1',
     url: 'https://www25.senado.leg.br/',
   },
   placar: { sim: 61, nao: 9, abstencao: 1 },

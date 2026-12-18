@@ -12,9 +12,9 @@ import {
   type IdTema,
   type TipoDeVotacao,
 } from '@acompanhe/pipeline/classificacao';
-import type { Casa, CategoriaVoto, Votacao, Voto } from '@acompanhe/pipeline/tipos';
+import type { Casa, CategoriaVoto, Voto } from '@acompanhe/pipeline/tipos';
 import { MINIMO_DA_BUSCA_DE_VOTACOES, paraBusca } from '@/fontes/coleta';
-import { ehCasa } from '@/fontes/modelo';
+import { ehCasa, type Votacao } from '@/fontes/modelo';
 
 export { MINIMO_DA_BUSCA_DE_VOTACOES, OUTROS_ASSUNTOS, TEMAS, temasDaVotacao, tipoDaVotacao };
 export type { IdTema, TipoDeVotacao };

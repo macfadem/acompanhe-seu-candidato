@@ -3,8 +3,8 @@
  * registra: o site não calcula nota, índice nem ranking.
  */
 import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
-import type { CategoriaVoto, Parlamentar, Votacao, Voto } from '@acompanhe/pipeline/tipos';
-import type { PaginaDeVotos, RegistroNaVotacao, VotoNaVotacao } from '@/fontes/modelo';
+import type { CategoriaVoto, Parlamentar, Voto } from '@acompanhe/pipeline/tipos';
+import type { PaginaDeVotos, RegistroNaVotacao, Votacao, VotoNaVotacao } from '@/fontes/modelo';
 
 /** Como o quadradinho da grade aparece. */
 export type GrupoDoRegistro = 'voto' | 'ausencia' | 'outro' | 'sem_registro';
@@ -42,7 +42,7 @@ export interface Resumo {
   porCategoria: Record<CategoriaVoto, number>;
 }
 
-export function resumirRegistros(registros: readonly RegistroNaVotacao[]): Resumo {
+export function resumirRegistros<T extends { voto: Pick<Voto, 'categoria'> | null }>(registros: readonly T[]): Resumo {
   const porCategoria = Object.fromEntries(CATEGORIAS_VOTO.map((c) => [c, 0])) as Record<CategoriaVoto, number>;
   let comRegistro = 0;
   for (const { voto } of registros) {
@@ -82,20 +82,23 @@ export function agruparPorMes<T extends { votacao: Pick<Votacao, 'data'> }>(iten
   return grupos;
 }
 
-export interface LinhaEmComum {
+export interface LinhaEmComum<TVoto extends Pick<Voto, 'categoria'> = Pick<Voto, 'categoria'>> {
   votacao: Votacao;
   /** Um por parlamentar, na ordem recebida; `null` = sem registro ou votação de outra casa. */
-  votos: (Voto | null)[];
+  votos: (TVoto | null)[];
 }
 
 /**
  * Votações em que pelo menos dois dos parlamentares têm registro, da mais recente para a mais
  * antiga. Deputados e senadores não votam nas mesmas sessões: entre casas diferentes não há linha.
  */
-export function votacoesEmComum(
-  selecionados: readonly { parlamentar: Pick<Parlamentar, 'id'>; registros: readonly RegistroNaVotacao[] }[],
-): LinhaEmComum[] {
-  const linhas = new Map<string, LinhaEmComum>();
+export function votacoesEmComum<TVoto extends Pick<Voto, 'categoria'>>(
+  selecionados: readonly {
+    parlamentar: Pick<Parlamentar, 'id'>;
+    registros: readonly { votacao: Votacao; voto: TVoto | null }[];
+  }[],
+): LinhaEmComum<TVoto>[] {
+  const linhas = new Map<string, LinhaEmComum<TVoto>>();
   selecionados.forEach(({ registros }, indice) => {
     for (const { votacao, voto } of registros) {
       if (voto === null) continue;

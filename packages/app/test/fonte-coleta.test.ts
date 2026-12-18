@@ -189,7 +189,7 @@ describe('filtros da lista de votações e votações da mesma proposição', ()
         votacao('senado:9', '2026-10-05', {
           descricao: 'Votação nominal da Mensagem nº 46, de 2025.',
           secreta: true,
-          proposicao: { sigla: 'MSF', numero: '46', ano: 2025, ementa: 'Submete à apreciação do Senado Federal o nome do Senhor Fulano.', idCasa: null, url: null },
+          proposicao: { sigla: 'MSF', numero: '46', ano: 2025, ementa: 'Submete à apreciação do Senado Federal o nome do Senhor Fulano.', url: null },
         }),
         votacao('senado:10', '2026-10-06', { descricao: 'Votação nominal do Projeto de Lei nº 2.338, de 2026.', proposicao: pl('2.338', 'Dispõe sobre o uso de inteligência artificial.') }),
       ],
@@ -466,7 +466,6 @@ describe('contagem em passagem única (contarSemTipos)', () => {
             numero: '46',
             ano: 2025,
             ementa: 'Submete à apreciação do Senado Federal o nome do Senhor Fulano.',
-            idCasa: null,
             url: null,
           },
         }),

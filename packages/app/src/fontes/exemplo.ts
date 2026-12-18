@@ -4,12 +4,11 @@
  * Gerados sempre iguais (sem sorteio), no mesmo formato do arquivo de `npm run votacoes`:
  * 2 deputados e 1 senador por UF, 11 votações na Câmara (duas simbólicas) e 6 no Senado.
  */
-import type { CategoriaVoto } from '@acompanhe/pipeline/tipos';
+import type { CategoriaVoto, Votacao } from '@acompanhe/pipeline/tipos';
 import { UFS } from '../apresentacao/ufs';
 import type { ColetaLida } from './formato';
 
 type Parlamentar = ColetaLida['parlamentares'][number];
-type Votacao = ColetaLida['votacoes'][number];
 type Voto = ColetaLida['votos'][number];
 type Casa = Parlamentar['casa'];
 

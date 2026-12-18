@@ -23,15 +23,13 @@ export function votacao(id: string, data: string, extra: Partial<Votacao> = {}):
     idCasa,
     data,
     dataHora: `${data}T15:00:00`,
-    orgao: 'PLEN',
     descricao: `Votação sintética ${id}`,
     resultado: 'aprovada',
     secreta: false,
     nominal: true,
-    proposicao: { sigla: 'PL', numero: '9001', ano: 2026, ementa: null, idCasa: null, url: null },
+    proposicao: { sigla: 'PL', numero: '9001', ano: 2026, ementa: null, url: null },
     placar: { sim: 10, nao: 5, abstencao: 0 },
     urlFonte: 'https://dadosabertos.camara.leg.br/',
-    urlApi: 'https://dadosabertos.camara.leg.br/api/v2/votacoes',
     ...extra,
   };
 }

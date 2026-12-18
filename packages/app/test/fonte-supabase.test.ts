@@ -1,5 +1,5 @@
 import { ErroRespostaGrande } from '@acompanhe/pipeline/http';
-import { LinhaVotacao, paraLinhasBanco, votacaoDaLinha, votacoesDasLinhas } from '@acompanhe/pipeline/linhas';
+import { LinhaVotacao, paraLinhasBanco } from '@acompanhe/pipeline/linhas';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('@acompanhe/pipeline/classificacao', async (importOriginal) => {
   const original = await importOriginal<typeof import('@acompanhe/pipeline/classificacao')>();
@@ -16,7 +16,13 @@ import { votosRecentesDosRegistros } from '../src/apresentacao/registros';
 import { criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
 import { fonteDeDados } from '../src/fontes/escolher';
 import { coletaDeExemplo } from '../src/fontes/exemplo';
-import { configuracaoDoSupabase, criarFonteDoSupabase, linhaVotacao, opcoesValidacaoVotacao } from '../src/fontes/supabase';
+import {
+  configuracaoDoSupabase,
+  criarFonteDoSupabase,
+  linhaVotacaoSite,
+  votacaoSiteDaLinha,
+  votacoesSiteDasLinhas,
+} from '../src/fontes/supabase';
 import { coleta, parlamentar, votacao, voto } from './apoio';
 
 const URL_DO_PROJETO = 'https://abc123.supabase.co';
@@ -54,7 +60,17 @@ function postgrestDeMentira(dados: ReturnType<typeof coleta> = coletaDeExemplo()
       return 0;
     });
     const limite = Number(url.searchParams.get('limit'));
-    return new Response(JSON.stringify(selecionadas.slice(0, limite)), { status: 200 });
+    const select = url.searchParams.get('select');
+    const colunas = select && select !== '*' ? select.split(',').map((c) => c.trim()) : null;
+    const pagina = selecionadas.slice(0, limite).map((linha) => {
+      if (!colunas) return linha;
+      const projetada: Record<string, unknown> = {};
+      for (const coluna of colunas) {
+        if (coluna in linha) projetada[coluna] = linha[coluna];
+      }
+      return projetada;
+    });
+    return new Response(JSON.stringify(pagina), { status: 200 });
   }) as typeof fetch;
   return { fetch: fetchDeMentira, pedidos, estado };
 }
@@ -77,8 +93,10 @@ describe('fonte do Supabase: o mesmo resultado da fonte do arquivo', () => {
       expect(await supabase.votosDoParlamentar(p.id)).toEqual(await arquivo.votosDoParlamentar(p.id));
       expect(await supabase.votosDoParlamentar(p.id, { limite: 2 })).toEqual(await arquivo.votosDoParlamentar(p.id, { limite: 2 }));
       expect(await supabase.registrosDoParlamentar(p.id)).toEqual(await arquivo.registrosDoParlamentar(p.id));
+      expect(await supabase.registrosResumidosDoParlamentar(p.id)).toEqual(await arquivo.registrosResumidosDoParlamentar(p.id));
     }
     expect(await supabase.registrosDoParlamentar('camara:0')).toEqual([]);
+    expect(await supabase.registrosResumidosDoParlamentar('camara:0')).toEqual([]);
   });
 
   it('lista de votações com filtros e paginação', async () => {
@@ -113,14 +131,17 @@ describe('fonte do Supabase: o mesmo resultado da fonte do arquivo', () => {
     expect(await supabase.buscarVotacao('camara', 'nao-existe')).toBeNull();
   });
 
-  it('lê só com a chave publicável, sem Authorization, com colunas explícitas e em páginas', async () => {
+  it('lê só com a chave publicável, sem Authorization, com colunas projetadas por consulta e em páginas', async () => {
     expect(rede.pedidos.length).toBeGreaterThan(5);
-    const colunasEsperadas: Record<string, string> = {
-      parlamentar: 'id,casa,id_casa,nome,partido,uf,referencia_data',
-      votacao:
-        'id,casa,id_casa,data,data_hora,orgao,descricao,resultado,secreta,nominal,proposicao_sigla,proposicao_numero,proposicao_ano,proposicao_ementa,proposicao_id_casa,proposicao_url,placar_sim,placar_nao,placar_abstencao,url_fonte,url_api',
-      voto: 'votacao_id,parlamentar_id,categoria,valor_original,motivo,partido,uf',
-    };
+    const COLUNAS_PARLAMENTAR = 'id,casa,id_casa,nome,partido,uf,referencia_data';
+    const COLUNAS_VOTACAO =
+      'id,casa,id_casa,data,data_hora,descricao,resultado,secreta,nominal,proposicao_sigla,proposicao_numero,proposicao_ano,proposicao_ementa,proposicao_url,placar_sim,placar_nao,placar_abstencao,url_fonte';
+    const COLUNAS_VOTO_PARLAMENTAR = 'votacao_id,categoria,valor_original,motivo,partido,uf';
+    const COLUNAS_VOTO_RESUMIDO = 'votacao_id,categoria';
+    const COLUNAS_VOTO_VOTACAO = 'parlamentar_id,categoria,partido,uf';
+    const projecoesDeVoto = new Set([COLUNAS_VOTO_PARLAMENTAR, COLUNAS_VOTO_RESUMIDO, COLUNAS_VOTO_VOTACAO]);
+    const projecoesDeVotoVistas = new Set<string>();
+
     for (const p of rede.pedidos) {
       expect(p.cabecalhos.apikey).toBe(CHAVE);
       expect(p.cabecalhos).not.toHaveProperty('Authorization');
@@ -129,14 +150,24 @@ describe('fonte do Supabase: o mesmo resultado da fonte do arquivo', () => {
       expect(p.url.searchParams.has('offset')).toBe(false);
       expect(p.url.searchParams.get('order')).toMatch(/\.asc$/);
       const select = p.url.searchParams.get('select');
-      expect(select).toBe(colunasEsperadas[p.tabela]);
       expect(select).not.toBe('*');
       expect(select).not.toContain('atualizado_em');
       expect(select).not.toContain('coletado_em');
+      if (p.tabela === 'parlamentar') {
+        expect(select).toBe(COLUNAS_PARLAMENTAR);
+      } else if (p.tabela === 'votacao') {
+        expect(select).toBe(COLUNAS_VOTACAO);
+        expect(select).not.toContain('orgao');
+        expect(select).not.toContain('proposicao_id_casa');
+        expect(select).not.toContain('url_api');
+      } else if (p.tabela === 'voto') {
+        expect(projecoesDeVoto.has(select ?? '')).toBe(true);
+        if (select) projecoesDeVotoVistas.add(select);
+      }
     }
     expect(rede.pedidos.filter((p) => p.tabela === 'parlamentar').length).toBeGreaterThan(1); // 81 linhas, 25 por vez
     expect(rede.pedidos.some((p) => p.tabela === 'votacao')).toBe(true);
-    expect(rede.pedidos.some((p) => p.tabela === 'voto')).toBe(true);
+    expect(projecoesDeVotoVistas).toEqual(projecoesDeVoto);
   });
 });
 
@@ -710,10 +741,10 @@ describe('fonte do Supabase: memória e falhas', () => {
     ).rejects.toThrow(/voto\[0\] fora do formato — uf: UF deve ter 2 letras maiúsculas/);
   });
 
-  it('paridade de linhaVotacao.safeExtend: todo campo sobrescrito rejeita inválidos no caminho rápido e no Zod', async () => {
-    const camposEstendidos = Object.keys(linhaVotacao.shape).filter(
+  it('paridade de linhaVotacaoSite: todo campo sobrescrito rejeita inválidos no caminho rápido e no Zod', async () => {
+    const camposEstendidos = Object.keys(linhaVotacaoSite.shape).filter(
       (campo) =>
-        linhaVotacao.shape[campo as keyof typeof linhaVotacao.shape] !==
+        linhaVotacaoSite.shape[campo as keyof typeof linhaVotacaoSite.shape] !==
         LinhaVotacao.shape[campo as keyof typeof LinhaVotacao.shape],
     );
 
@@ -757,8 +788,8 @@ describe('fonte do Supabase: memória e falhas', () => {
       url_api: 'https://dadosabertos.camara.leg.br/api/v2/votacoes/10-1',
     };
 
-    expect(votacoesDasLinhas([votacaoValida], opcoesValidacaoVotacao)).toEqual([
-      votacaoDaLinha(linhaVotacao.parse(votacaoValida)),
+    expect(votacoesSiteDasLinhas([votacaoValida])).toEqual([
+      votacaoSiteDaLinha(linhaVotacaoSite.parse(votacaoValida)),
     ]);
 
     for (const campo of camposEstendidos) {
@@ -768,11 +799,11 @@ describe('fonte do Supabase: memória e falhas', () => {
       for (const valorInvalido of invalidos) {
         const linhaInvalida = { ...votacaoValida, [campo]: valorInvalido };
         expect(LinhaVotacao.safeParse(linhaInvalida).success, `base aceita ${campo}=${String(valorInvalido)}`).toBe(true);
-        expect(linhaVotacao.safeParse(linhaInvalida).success, `Zod estendido rejeita ${campo}=${String(valorInvalido)}`).toBe(
+        expect(linhaVotacaoSite.safeParse(linhaInvalida).success, `Zod estendido rejeita ${campo}=${String(valorInvalido)}`).toBe(
           false,
         );
         expect(
-          votacoesDasLinhas([linhaInvalida], opcoesValidacaoVotacao),
+          votacoesSiteDasLinhas([linhaInvalida]),
           `caminho rápido rejeita ${campo}=${String(valorInvalido)}`,
         ).toBeNull();
 
@@ -1077,7 +1108,7 @@ describe('paginação por cursor keyset em lerTabela', () => {
 
 describe('reaproveitamento de cache derivado entre atualizações do Supabase', () => {
   it('reaproveita tipo, temas e texto de busca para votações inalteradas e recalcula apenas alteradas ou novas', async () => {
-    const pl = (numero: string, ementa: string) => ({ sigla: 'PL', numero, ano: 2026, ementa, idCasa: null, url: null });
+    const pl = (numero: string, ementa: string) => ({ sigla: 'PL', numero, ano: 2026, ementa, url: null });
     const vInalterada = votacao('camara:1-1', '2026-10-01', {
       descricao: 'Aprovado o Projeto de Lei nº 10, de 2026.',
       proposicao: pl('10', 'Cria vagas em escolas públicas.'),
@@ -1153,6 +1184,141 @@ describe('reaproveitamento de cache derivado entre atualizações do Supabase', 
     expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
     // Apenas o termo 'escola' é normalizado (1 chamada)
     expect(classificacao.normalizarTexto).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('regressão: projeção de colunas por consulta e fallback Zod em linhas projetadas inválidas', () => {
+  it('envia apenas as colunas necessárias em cada consulta de voto e mantém paridade com o arquivo', async () => {
+    const base = coleta({
+      parlamentares: [parlamentar('camara:1', 'Ana'), parlamentar('camara:2', 'Bruno')],
+      votacoes: [
+        votacao('camara:10-1', '2026-10-01'),
+        votacao('camara:10-2', '2026-10-02'),
+        votacao('camara:10-3', '2026-10-03'),
+      ],
+      votos: [
+        voto('camara:10-1', 'camara:1', { categoria: 'sim', valorOriginal: 'Sim', motivo: null, partido: 'PEX', uf: 'MG' }),
+        voto('camara:10-2', 'camara:1', { categoria: 'ausente_justificado', valorOriginal: 'Art. 17', motivo: 'Missão oficial', partido: 'PEX', uf: 'MG' }),
+        voto('camara:10-3', 'camara:1', { categoria: 'nao', valorOriginal: 'Não', motivo: null, partido: 'PEX', uf: 'MG' }),
+        voto('camara:10-1', 'camara:2', { categoria: 'nao', valorOriginal: 'Não', motivo: null, partido: 'PDM', uf: 'SP' }),
+      ],
+    });
+
+    const rede = postgrestDeMentira(base);
+    const supabase = criarFonteDoSupabase(config, { fetch: rede.fetch, tamanhoDaPagina: 2 });
+    const arquivo = criarFonteDaColeta(lerColeta(base, 'sintetica'), { tipo: 'exemplo' });
+
+    expect(await supabase.registrosResumidosDoParlamentar('camara:1')).toEqual(
+      await arquivo.registrosResumidosDoParlamentar('camara:1'),
+    );
+    const pedidosResumidos = rede.pedidos.filter((p) => p.tabela === 'voto');
+    expect(pedidosResumidos).toHaveLength(2); // 3 votos com tamanhoDaPagina=2
+    for (const p of pedidosResumidos) {
+      expect(p.url.searchParams.get('select')).toBe('votacao_id,categoria');
+      expect(p.url.searchParams.get('order')).toBe('votacao_id.asc');
+    }
+
+    const antesRegistros = rede.pedidos.length;
+    expect(await supabase.registrosDoParlamentar('camara:1')).toEqual(await arquivo.registrosDoParlamentar('camara:1'));
+    const pedidosRegistros = rede.pedidos.slice(antesRegistros).filter((p) => p.tabela === 'voto');
+    expect(pedidosRegistros).toHaveLength(2);
+    for (const p of pedidosRegistros) {
+      expect(p.url.searchParams.get('select')).toBe('votacao_id,categoria,valor_original,motivo,partido,uf');
+      expect(p.url.searchParams.get('select')).not.toContain('parlamentar_id');
+    }
+
+    const antesVotacao = rede.pedidos.length;
+    expect(await supabase.buscarVotacao('camara', '10-1')).toEqual(await arquivo.buscarVotacao('camara', '10-1'));
+    const pedidosVotacao = rede.pedidos.slice(antesVotacao).filter((p) => p.tabela === 'voto');
+    expect(pedidosVotacao.length).toBeGreaterThanOrEqual(1);
+    for (const p of pedidosVotacao) {
+      expect(p.url.searchParams.get('select')).toBe('parlamentar_id,categoria,partido,uf');
+      expect(p.url.searchParams.get('order')).toBe('parlamentar_id.asc');
+      expect(p.url.searchParams.get('select')).not.toContain('votacao_id');
+      expect(p.url.searchParams.get('select')).not.toContain('valor_original');
+      expect(p.url.searchParams.get('select')).not.toContain('motivo');
+    }
+  });
+
+  it('reporta tabela, índice e campo exato via Zod quando uma linha projetada é inválida', async () => {
+    const parlamentarValido = {
+      id: 'camara:1',
+      casa: 'camara',
+      id_casa: '1',
+      nome: 'Ana',
+      partido: 'PEX',
+      uf: 'MG',
+      referencia_data: '2026-10-28',
+    };
+    const votacaoProjetadaValida = {
+      id: 'camara:10-1',
+      casa: 'camara',
+      id_casa: '10-1',
+      data: '2026-10-28',
+      data_hora: '2026-10-28T15:00:00',
+      descricao: 'Aprovado o PL 1.',
+      resultado: 'aprovada',
+      secreta: false,
+      nominal: true,
+      proposicao_sigla: 'PL',
+      proposicao_numero: '1',
+      proposicao_ano: 2026,
+      proposicao_ementa: 'Teste.',
+      proposicao_url: 'https://dadosabertos.camara.leg.br/proposicoes/1',
+      placar_sim: 10,
+      placar_nao: 5,
+      placar_abstencao: 0,
+      url_fonte: 'https://dadosabertos.camara.leg.br/votacoes/10-1',
+    };
+
+    const comTabelas = (votacoes: unknown[], votos: unknown[] = []) => {
+      const fetchMock = (async (entrada: string | URL | Request) => {
+        const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+        const corpo = tabela === 'parlamentar' ? [parlamentarValido] : tabela === 'votacao' ? votacoes : votos;
+        return new Response(JSON.stringify(corpo), { status: 200 });
+      }) as typeof fetch;
+      return criarFonteDoSupabase(config, { fetch: fetchMock });
+    };
+
+    // Votação projetada (18 colunas, sem orgao/proposicao_id_casa/url_api) válida passa no caminho rápido
+    expect((await comTabelas([votacaoProjetadaValida]).listarVotacoes()).itens).toHaveLength(1);
+
+    // Votação projetada inválida: id inconsistente, link não-http, placar ausente em nominal aberta
+    await expect(comTabelas([{ ...votacaoProjetadaValida, id: 'senado:10-1' }]).listarVotacoes()).rejects.toThrow(
+      /votacao\[0\] fora do formato — id: id deve ser "camara:10-1"/,
+    );
+    await expect(comTabelas([{ ...votacaoProjetadaValida, url_fonte: 'ftp://invalido' }]).listarVotacoes()).rejects.toThrow(
+      /votacao\[0\] fora do formato — url_fonte: link precisa ser http\(s\)/,
+    );
+    await expect(comTabelas([{ ...votacaoProjetadaValida, proposicao_url: 'data:text/html,x' }]).listarVotacoes()).rejects.toThrow(
+      /votacao\[0\] fora do formato — proposicao_url: link precisa ser http\(s\)/,
+    );
+    await expect(comTabelas([{ ...votacaoProjetadaValida, placar_sim: null }]).listarVotacoes()).rejects.toThrow(
+      /votacao\[0\] fora do formato — placar_sim: votação nominal aberta exige placar_sim/,
+    );
+
+    // Voto resumido (2 colunas) inválido
+    await expect(
+      comTabelas([votacaoProjetadaValida], [{ votacao_id: 'camara:10-1', categoria: 'sim' }, { votacao_id: 'camara:10-1', categoria: 'errada' }])
+        .registrosResumidosDoParlamentar('camara:1'),
+    ).rejects.toThrow(/voto\[1\] fora do formato — categoria/);
+    await expect(
+      comTabelas([votacaoProjetadaValida], [{ votacao_id: '', categoria: 'sim' }]).registrosResumidosDoParlamentar('camara:1'),
+    ).rejects.toThrow(/voto\[0\] fora do formato — votacao_id/);
+
+    // Voto da votação (4 colunas) inválido
+    await expect(
+      comTabelas([votacaoProjetadaValida], [{ parlamentar_id: 'camara:1', categoria: 'sim', partido: 'PEX', uf: 'sp' }]).buscarVotacao('camara', '10-1'),
+    ).rejects.toThrow(/voto\[0\] fora do formato — uf: UF deve ter 2 letras maiúsculas/);
+    await expect(
+      comTabelas([votacaoProjetadaValida], [{ parlamentar_id: '', categoria: 'sim', partido: 'PEX', uf: 'SP' }]).buscarVotacao('camara', '10-1'),
+    ).rejects.toThrow(/voto\[0\] fora do formato — parlamentar_id/);
+
+    // Voto do parlamentar (6 colunas, sem parlamentar_id) inválido
+    await expect(
+      comTabelas([votacaoProjetadaValida], [{ votacao_id: 'camara:10-1', categoria: 'sim', valor_original: 123, motivo: null, partido: 'PEX', uf: 'MG' }])
+        .registrosDoParlamentar('camara:1'),
+    ).rejects.toThrow(/voto\[0\] fora do formato — valor_original/);
   });
 });
 
@@ -1449,7 +1615,7 @@ describe('regressão: caches independentes por tabela e sobreposição de consul
 });
 
 describe('cache LRU limitado com SWR e coalescência em votosDo()', () => {
-  it('reutiliza votos em memória dentro da validade com zero requisições extras a /rest/v1/voto', async () => {
+  it('reutiliza votos em memória dentro da validade com zero requisições extras e isola projeções diferentes', async () => {
     const base = coleta({
       parlamentares: [parlamentar('camara:1', 'Ana'), parlamentar('camara:2', 'Bruno')],
       votacoes: [
@@ -1457,7 +1623,7 @@ describe('cache LRU limitado com SWR e coalescência em votosDo()', () => {
         votacao('camara:10-2', '2026-10-02'),
       ],
       votos: [
-        voto('camara:10-1', 'camara:1', { categoria: 'sim', valorOriginal: 'Sim' }),
+        voto('camara:10-1', 'camara:1', { categoria: 'sim', valorOriginal: 'Sim', motivo: 'Motivo teste' }),
         voto('camara:10-2', 'camara:1', { categoria: 'nao', valorOriginal: 'Não' }),
         voto('camara:10-1', 'camara:2', { categoria: 'sim', valorOriginal: 'Sim' }),
       ],
@@ -1467,7 +1633,7 @@ describe('cache LRU limitado com SWR e coalescência em votosDo()', () => {
     const fonte = criarFonteDoSupabase(config, { fetch: rede.fetch, agora: () => agora, validadeEmMs: 1000 });
     const arquivo = criarFonteDaColeta(lerColeta(base, 'sintetica'), { tipo: 'exemplo' });
 
-    // Primeira leitura de registrosDoParlamentar aquece a chave parlamentar_id:camara:1
+    // Primeira leitura de registrosDoParlamentar aquece a chave parlamentar:camara:1
     const registros1 = await fonte.registrosDoParlamentar('camara:1');
     expect(registros1).toEqual(await arquivo.registrosDoParlamentar('camara:1'));
     const pedidosVotoApos1 = rede.pedidos.filter((p) => p.tabela === 'voto').length;
@@ -1482,13 +1648,23 @@ describe('cache LRU limitado com SWR e coalescência em votosDo()', () => {
     );
     expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1);
 
-    // buscarVotacao aquece votacao_id:camara:10-1 e reutiliza em chamadas subsequentes dentro da validade
-    const detalhe1 = await fonte.buscarVotacao('camara', '10-1');
-    expect(detalhe1).toEqual(await arquivo.buscarVotacao('camara', '10-1'));
+    // Projeção resumida (2 colunas) usa chave própria parlamentar_resumo:camara:1 sem colidir com a projeção completa
+    const resumidos1 = await fonte.registrosResumidosDoParlamentar('camara:1');
+    expect(resumidos1).toEqual(await arquivo.registrosResumidosDoParlamentar('camara:1'));
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 1);
+    expect(await fonte.registrosResumidosDoParlamentar('camara:1')).toEqual(resumidos1);
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 1);
+    // Projeção completa continua intacta em cache com todos os campos (valorOriginal, motivo, partido, uf)
+    expect(await fonte.registrosDoParlamentar('camara:1')).toEqual(registros1);
     expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 1);
 
+    // buscarVotacao aquece votacao:camara:10-1 e reutiliza em chamadas subsequentes dentro da validade
+    const detalhe1 = await fonte.buscarVotacao('camara', '10-1');
+    expect(detalhe1).toEqual(await arquivo.buscarVotacao('camara', '10-1'));
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 2);
+
     expect(await fonte.buscarVotacao('camara', '10-1')).toEqual(detalhe1);
-    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 1);
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 2);
   });
 
   it('coalesce 20 chamadas simultâneas a frio em uma única sequência de paginação (perfil, votação e /comparar)', async () => {
@@ -1533,7 +1709,7 @@ describe('cache LRU limitado com SWR e coalescência em votosDo()', () => {
     const fonteComparar = criarFonteDoSupabase(config, { fetch: redeComparar.fetch });
     await Promise.all(
       Array.from({ length: 20 }, () =>
-        Promise.all(deputados.map((d) => fonteComparar.registrosDoParlamentar(d.id))),
+        Promise.all(deputados.map((d) => fonteComparar.registrosResumidosDoParlamentar(d.id))),
       ),
     );
     expect(redeComparar.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(15);

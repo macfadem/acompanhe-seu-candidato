@@ -139,6 +139,7 @@ describe('contrato SQL no PGlite: criarFonteDoSupabase contra supabase/migration
     for (const p of amostra) {
       expect(await supabase.votosDoParlamentar(p.id)).toEqual(await arquivo.votosDoParlamentar(p.id));
       expect(await supabase.registrosDoParlamentar(p.id)).toEqual(await arquivo.registrosDoParlamentar(p.id));
+      expect(await supabase.registrosResumidosDoParlamentar(p.id)).toEqual(await arquivo.registrosResumidosDoParlamentar(p.id));
     }
 
     const { itens: votacoes } = await arquivo.listarVotacoes({ limite: 1000 });
@@ -147,9 +148,15 @@ describe('contrato SQL no PGlite: criarFonteDoSupabase contra supabase/migration
       expect(await supabase.buscarVotacao(v.casa, v.idCasa)).toEqual(await arquivo.buscarVotacao(v.casa, v.idCasa));
     }
 
+    const colunasVotacaoSite =
+      'id, casa, id_casa, data, data_hora, descricao, resultado, secreta, nominal, proposicao_sigla, proposicao_numero, proposicao_ano, proposicao_ementa, proposicao_url, placar_sim, placar_nao, placar_abstencao, url_fonte';
     expect(rede.consultas.some((sql) => sql.startsWith(`select ${COLUNAS.parlamentar.split(',').join(', ')} from public.parlamentar`))).toBe(true);
-    expect(rede.consultas.some((sql) => sql.startsWith(`select ${COLUNAS.votacao.split(',').join(', ')} from public.votacao`))).toBe(true);
-    expect(rede.consultas.some((sql) => sql.startsWith(`select ${COLUNAS.voto.split(',').join(', ')} from public.voto`))).toBe(true);
+    expect(rede.consultas.some((sql) => sql.startsWith(`select ${colunasVotacaoSite} from public.votacao`))).toBe(true);
+    expect(
+      rede.consultas.some((sql) => sql.startsWith('select votacao_id, categoria, valor_original, motivo, partido, uf from public.voto')),
+    ).toBe(true);
+    expect(rede.consultas.some((sql) => sql.startsWith('select votacao_id, categoria from public.voto'))).toBe(true);
+    expect(rede.consultas.some((sql) => sql.startsWith('select parlamentar_id, categoria, partido, uf from public.voto'))).toBe(true);
   });
 
   it('falha com erro de coluna do Postgres se uma coluna em select= não existir na migração', async () => {
