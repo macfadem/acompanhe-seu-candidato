@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   coletarSenado,
+  lerRespostaSenado,
   normalizarRespostaSenado,
   normalizarVotacaoSenado,
   RespostaVotacoesSenado,
   urlVotacoesSenado,
-  type VotacaoSenado,
+  VotacaoSenado,
 } from '../src/senado.js';
 import type { Coleta, Votacao } from '../src/tipos.js';
-import { validar } from '../src/validar.js';
+import { ErroFormato, validar } from '../src/validar.js';
 import { clienteFalso, fixture } from './apoio.js';
 
 const lerFixture = (): VotacaoSenado[] =>
@@ -254,5 +255,86 @@ describe('Senado — coleta mensal com concorrência limitada', () => {
     const coleta = await coletarSenado(cliente, '2026-01-01', '2026-02-28', 1);
     expect(coleta.votacoes.map((v) => v.id)).toEqual(['senado:8101', 'senado:8102']);
     expect(cliente.maxSimultaneas).toBe(1);
+  });
+});
+
+describe('Senado — validação estrita de data, UF e respostas vazias', () => {
+  it('rejeita dataSessao fora de AAAA-MM-DD e UF inválida, normalizando UF em branco para null', () => {
+    const base = lerFixture()[0]!;
+    const votoBase = base.votos![0]!;
+
+    expect(() => validar(VotacaoSenado, { ...base, dataSessao: '09/06/2026' }, 'votação')).toThrow(ErroFormato);
+    expect(() =>
+      validar(
+        VotacaoSenado,
+        { ...base, votos: [{ ...votoBase, siglaUFParlamentar: 'sp' }] },
+        'votação',
+      ),
+    ).toThrow(ErroFormato);
+
+    const comUfBranca = validar(
+      VotacaoSenado,
+      {
+        ...base,
+        votos: [
+          { ...votoBase, codigoParlamentar: 1, siglaUFParlamentar: '' },
+          { ...votoBase, codigoParlamentar: 2, siglaUFParlamentar: '  ' },
+          { ...votoBase, codigoParlamentar: 3, siglaUFParlamentar: null },
+        ],
+      },
+      'votação',
+    );
+    expect(comUfBranca.votos?.map((v) => v.siglaUFParlamentar)).toEqual([null, null, null]);
+  });
+
+  it('lerRespostaSenado isola votação com data ou UF inválida e preserva as válidas', () => {
+    const base = lerFixture()[0]!;
+    const votoBase = base.votos![0]!;
+    const { votacoes, avisos } = lerRespostaSenado(
+      [
+        { ...base, codigoSessaoVotacao: 9101, dataSessao: '09/06/2026' },
+        { ...base, codigoSessaoVotacao: 9102, votos: [{ ...votoBase, siglaUFParlamentar: 'INVALIDA' }] },
+        { ...base, codigoSessaoVotacao: 9103 },
+      ],
+      'teste Senado',
+    );
+    expect(votacoes.map((v) => v.codigoSessaoVotacao)).toEqual([9103]);
+    expect(avisos).toEqual([
+      expect.objectContaining({
+        tipo: 'formato_inesperado',
+        votacaoId: 'senado:9101',
+        detalhe: expect.stringContaining('dataSessao'),
+      }),
+      expect.objectContaining({
+        tipo: 'formato_inesperado',
+        votacaoId: 'senado:9102',
+        detalhe: expect.stringContaining('siglaUFParlamentar'),
+      }),
+    ]);
+  });
+
+  it('lerRespostaSenado emite aviso formato_inesperado para null/undefined e aceita array vazio sem avisos', () => {
+    const resNull = lerRespostaSenado(null, 'janela nula');
+    expect(resNull.votacoes).toEqual([]);
+    expect(resNull.avisos).toEqual([
+      expect.objectContaining({
+        tipo: 'formato_inesperado',
+        votacaoId: 'senado:lista',
+        detalhe: expect.stringContaining('null'),
+      }),
+    ]);
+
+    const resUndef = lerRespostaSenado(undefined, 'janela indefinida');
+    expect(resUndef.votacoes).toEqual([]);
+    expect(resUndef.avisos).toEqual([
+      expect.objectContaining({
+        tipo: 'formato_inesperado',
+        votacaoId: 'senado:lista',
+        detalhe: expect.stringContaining('undefined'),
+      }),
+    ]);
+
+    const resVazia = lerRespostaSenado([], 'recesso');
+    expect(resVazia).toEqual({ votacoes: [], avisos: [] });
   });
 });

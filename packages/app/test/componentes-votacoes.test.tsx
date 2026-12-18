@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { ERRO_MINIMO_DA_BUSCA_DE_VOTACOES, lerFiltrosDoCongresso } from '../src/apresentacao/votacoes';
 import { Etiquetas } from '../src/componentes/Etiquetas';
+import { FiltrosDeVotacoes } from '../src/componentes/FiltrosDeVotacoes';
 import { ListaDeVotacoes } from '../src/componentes/ListaDeVotacoes';
 import { Paginacao } from '../src/componentes/Paginacao';
 import { TabelaRolavel } from '../src/componentes/TabelaRolavel';
@@ -146,5 +148,45 @@ describe('Paginacao', () => {
     expect(html).toContain('href="/congresso?pagina=1"');
     expect(html).toContain('href="/congresso?pagina=3"');
     expect(html).toContain('Página 2 de 3');
+  });
+});
+
+describe('FiltrosDeVotacoes', () => {
+  it('estado inicial: usa noValidate, minLength opcional, dica persistente ligada por aria-describedby e sem erro', () => {
+    const html = renderToStaticMarkup(<FiltrosDeVotacoes filtros={lerFiltrosDoCongresso({})} />);
+
+    expect(html).toMatch(/novalidate=""/i);
+    expect(html).toMatch(/minlength="2"/i);
+    expect(html).not.toContain('required');
+    expect(html).toContain('<div class="campo campo-largo">');
+    expect(html).toContain('<p id="filtro-busca-dica" class="busca-dica">Digite pelo menos 2 letras ou números para buscar.</p>');
+    expect(html).toContain('aria-describedby="filtro-busca-dica"');
+    expect(html).not.toContain('aria-invalid');
+    expect(html).not.toContain('role="alert"');
+    expect(html).not.toContain('Limpar filtros');
+  });
+
+  it('estado de erro: marca aria-invalid, exibe role="alert" com Erro:, referencia erro e dica, e mantém Limpar filtros', () => {
+    const html = renderToStaticMarkup(
+      <FiltrosDeVotacoes filtros={lerFiltrosDoCongresso({ q: 'a' })} erroBusca={ERRO_MINIMO_DA_BUSCA_DE_VOTACOES} />,
+    );
+
+    expect(html).toContain('value="a"');
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain('aria-describedby="filtro-busca-erro filtro-busca-dica"');
+    expect(html).toContain(
+      `<p id="filtro-busca-erro" class="busca-erro" role="alert"><strong>Erro:</strong> ${ERRO_MINIMO_DA_BUSCA_DE_VOTACOES}</p>`,
+    );
+    expect(html).toContain('Limpar filtros');
+  });
+
+  it('busca válida: preserva o termo sem aria-invalid nem role="alert" e mostra Limpar filtros', () => {
+    const html = renderToStaticMarkup(<FiltrosDeVotacoes filtros={lerFiltrosDoCongresso({ q: 'pl' })} />);
+
+    expect(html).toContain('value="pl"');
+    expect(html).toContain('aria-describedby="filtro-busca-dica"');
+    expect(html).not.toContain('aria-invalid');
+    expect(html).not.toContain('role="alert"');
+    expect(html).toContain('Limpar filtros');
   });
 });
