@@ -80,17 +80,19 @@ export default async function PaginaDoCongresso({ searchParams }: Props) {
 
       <FiltrosDeVotacoes filtros={filtros} erroBusca={erroBusca} />
 
-      <ContagemStatus>
+      <ContagemStatus
+        acao={
+          escondidas > 0 ? (
+            <Link href={caminhoDoCongresso({ ...filtrosValidos, mostrar: 'tudo', pagina: 1 })}>Mostrar tudo</Link>
+          ) : undefined
+        }
+      >
         {pagina.total === 0
           ? 'Nenhuma votação com estes filtros.'
-          : `${plural(pagina.total, 'votação', 'votações')}${temFiltro(filtros) ? ' com estes filtros' : ''}.`}{' '}
-        {escondidas > 0 ? (
-          <>
-            {plural(escondidas, 'pedido ou procedimento fica', 'pedidos e procedimentos ficam')} de fora (urgência, adiamento,
-            retirada de pauta, redação final).{' '}
-            <Link href={caminhoDoCongresso({ ...filtrosValidos, mostrar: 'tudo', pagina: 1 })}>Mostrar tudo</Link>
-          </>
-        ) : null}
+          : `${plural(pagina.total, 'votação', 'votações')}${temFiltro(filtros) ? ' com estes filtros' : ''}.`}
+        {escondidas > 0
+          ? ` ${plural(escondidas, 'pedido ou procedimento fica', 'pedidos e procedimentos ficam')} de fora (urgência, adiamento, retirada de pauta, redação final).`
+          : null}
       </ContagemStatus>
 
       {pagina.itens.length === 0 && pagina.total > 0 ? (
