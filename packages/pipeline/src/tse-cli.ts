@@ -111,6 +111,19 @@ export async function executarTseCli(
       `eleitos: ${eleitos.deputado_federal} deputados federais, ${eleitos.senador} senadores; avisos: ${leitura.avisos.length}`,
   );
 
+  if (leitura.linhas > 0 && leitura.candidatos.length === 0) {
+    const mensagem =
+      leitura.avisos.find((a) => a.tipo === 'nenhum_candidato')?.detalhe ??
+      `Nenhum deputado federal ou senador encontrado para ${ano} em ${leitura.linhas} linha(s).`;
+    warn(mensagem);
+    definirCodigoSaida(1);
+    if (noGithubActions(env)) {
+      await escreverResumoExecucao(resumoCandidatos(leitura, ano), env);
+      stdout(anotacao('error', mensagem, `TSE ${ano} — nenhum candidato`));
+    }
+    return;
+  }
+
   await mkdir(values.saida, { recursive: true });
   const arquivoSaida = path.join(values.saida, `candidatos_tse_${ano}.json`);
   const conteudo = { geradoEm: agora().toISOString(), fonte: fonteTse(ano), ...leitura };

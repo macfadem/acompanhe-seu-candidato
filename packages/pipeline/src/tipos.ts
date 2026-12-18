@@ -3,7 +3,8 @@
  * trate todos os parlamentares do mesmo jeito (regra de neutralidade do projeto).
  */
 
-export type Casa = 'camara' | 'senado';
+export const CASAS = ['camara', 'senado'] as const;
+export type Casa = (typeof CASAS)[number];
 
 /** Categorias neutras de voto. O valor original da fonte é sempre guardado junto. */
 export const CATEGORIAS_VOTO = [
@@ -21,7 +22,8 @@ export const CATEGORIAS_VOTO = [
 ] as const;
 export type CategoriaVoto = (typeof CATEGORIAS_VOTO)[number];
 
-export type Resultado = 'aprovada' | 'rejeitada' | 'indefinido';
+export const RESULTADOS = ['aprovada', 'rejeitada', 'indefinido'] as const;
+export type Resultado = (typeof RESULTADOS)[number];
 
 export interface Proposicao {
   /** Ex.: PL, PLP, PEC, MPV, PDL, OFS. */

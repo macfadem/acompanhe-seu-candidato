@@ -18,7 +18,14 @@ import {
   parlamentarDaLinha,
   parlamentaresDasLinhas,
 } from '@acompanhe/pipeline/linhas';
-import { CATEGORIAS_VOTO, type Casa, type CategoriaVoto, type Resultado } from '@acompanhe/pipeline/tipos';
+import {
+  CASAS,
+  CATEGORIAS_VOTO,
+  RESULTADOS,
+  type Casa,
+  type CategoriaVoto,
+  type Resultado,
+} from '@acompanhe/pipeline/tipos';
 import { z } from 'zod';
 import { compararMaisRecentePrimeiro, criarFonteDaColeta, type CacheDerivadoDeVotacoes } from './coleta';
 import { ehLinkHttp, link, type ColetaLida } from './formato';
@@ -42,6 +49,20 @@ export interface ConfiguracaoDoSupabase {
 }
 
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Reconhece o erro esperado do Next.js quando `after()` é chamado fora de um escopo de requisição
+ * (por exemplo, em testes unitários ou scripts fora do servidor HTTP).
+ */
+export function ehErroForaDeEscopoDeRequisicao(erro: unknown): boolean {
+  const mensagem = erro instanceof Error ? erro.message : typeof erro === 'string' ? erro : '';
+  const normalizada = mensagem.toLowerCase();
+  return (
+    normalizada.includes('outside a request scope') ||
+    normalizada.includes('outside request scope') ||
+    normalizada.includes('next-dynamic-api-wrong-context')
+  );
+}
 
 /** O papel que um JWT legado declara (`anon`, `service_role`…); null se não for um JWT legível. */
 function papelDoJwt(chave: string): string | null {
@@ -86,7 +107,7 @@ export function configuracaoDoSupabase(ambiente: Ambiente): ConfiguracaoDoSupaba
 
 // Linhas das tabelas (supabase/migrations) ---------------------------------------------------
 
-const linhaVotacaoSite = z
+export const linhaVotacaoSite = z
   .object(LinhaVotacao.shape)
   .omit({ orgao: true, proposicao_id_casa: true, url_api: true })
   .extend({
@@ -153,6 +174,8 @@ type Voto = ColetaLida['votos'][number];
 type VotoDaVotacao = VotoComParlamentar['voto'];
 type VotoResumido = { votacaoId: string; categoria: CategoriaVoto };
 
+const CASAS_SET: ReadonlySet<string> = new Set(CASAS);
+const RESULTADOS_SET: ReadonlySet<string> = new Set(RESULTADOS);
 const CATEGORIAS_VOTO_SET: ReadonlySet<string> = new Set(CATEGORIAS_VOTO);
 
 function ehRegistro(valor: unknown): valor is Record<string, unknown> {
@@ -172,7 +195,7 @@ function ehInteiroNaoNegativo(valor: unknown): valor is number {
   return typeof valor === 'number' && Number.isSafeInteger(valor) && valor >= 0;
 }
 
-function votacaoSiteDaLinha(l: LinhaVotacaoSite): Votacao {
+export function votacaoSiteDaLinha(l: LinhaVotacaoSite): Votacao {
   return {
     id: l.id,
     casa: l.casa,
@@ -224,7 +247,7 @@ function votoDaVotacaoDaLinha(l: LinhaVotoDaVotacao, votacaoId: string): VotoDaV
 }
 
 /** Caminho rápido de passagem única para `linhaVotacaoSite` + `votacaoSiteDaLinha`. */
-function votacoesSiteDasLinhas(linhas: readonly unknown[]): Votacao[] | null {
+export function votacoesSiteDasLinhas(linhas: readonly unknown[]): Votacao[] | null {
   if (!Array.isArray(linhas)) return null;
   const n = linhas.length;
   const saida = new Array<Votacao>(n);
@@ -236,11 +259,12 @@ function votacoesSiteDasLinhas(linhas: readonly unknown[]): Votacao[] | null {
     if (typeof id !== 'string' || id.length === 0) return null;
 
     const casaValor = item.casa;
-    if (casaValor !== 'camara' && casaValor !== 'senado') return null;
+    if (typeof casaValor !== 'string' || !CASAS_SET.has(casaValor)) return null;
+    const casaTipada = casaValor as Casa;
 
     const idCasa = item.id_casa;
     if (typeof idCasa !== 'string' || idCasa.length === 0) return null;
-    if (!idCorrespondeACasa(id, casaValor, idCasa)) return null;
+    if (!idCorrespondeACasa(id, casaTipada, idCasa)) return null;
 
     const dataValor = item.data;
     if (typeof dataValor !== 'string' || !RE_DATA.test(dataValor)) return null;
@@ -252,7 +276,7 @@ function votacoesSiteDasLinhas(linhas: readonly unknown[]): Votacao[] | null {
     if (typeof descricao !== 'string') return null;
 
     const resultadoValor = item.resultado;
-    if (resultadoValor !== 'aprovada' && resultadoValor !== 'rejeitada' && resultadoValor !== 'indefinido') return null;
+    if (typeof resultadoValor !== 'string' || !RESULTADOS_SET.has(resultadoValor)) return null;
 
     const secreta = item.secreta;
     if (typeof secreta !== 'boolean') return null;
@@ -293,7 +317,7 @@ function votacoesSiteDasLinhas(linhas: readonly unknown[]): Votacao[] | null {
 
     saida[i] = {
       id,
-      casa: casaValor,
+      casa: casaTipada,
       idCasa,
       data: dataValor,
       dataHora,
@@ -563,7 +587,10 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
     if (agendarEmSegundoPlano) {
       try {
         agendarEmSegundoPlano(() => tarefa);
-      } catch {
+      } catch (erro) {
+        if (!ehErroForaDeEscopoDeRequisicao(erro)) {
+          console.error('Supabase: falha inesperada ao agendar atualização em segundo plano:', erro);
+        }
         // Fora de um escopo de requisição (ex.: testes ou scripts), a atualização segue em memória.
       }
     }

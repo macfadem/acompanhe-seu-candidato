@@ -40,3 +40,13 @@ updates:
       actions:
         patterns:
           - '*'
+  - package-ecosystem: docker
+    directory: /.github/ci-postgres
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # Manter na série PostgreSQL 17 até atualização planejada do banco.
+      - dependency-name: 'postgres'
+        update-types: ['version-update:semver-major']

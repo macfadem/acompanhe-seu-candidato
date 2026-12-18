@@ -13,9 +13,10 @@ import {
   type TipoDeVotacao,
 } from '@acompanhe/pipeline/classificacao';
 import type { Casa, CategoriaVoto, Voto } from '@acompanhe/pipeline/tipos';
+import { MINIMO_DA_BUSCA_DE_VOTACOES, paraBusca } from '@/fontes/coleta';
 import { ehCasa, type Votacao } from '@/fontes/modelo';
 
-export { OUTROS_ASSUNTOS, TEMAS, temasDaVotacao, tipoDaVotacao };
+export { MINIMO_DA_BUSCA_DE_VOTACOES, OUTROS_ASSUNTOS, TEMAS, temasDaVotacao, tipoDaVotacao };
 export type { IdTema, TipoDeVotacao };
 
 export const ROTULO_TIPO = {
@@ -145,8 +146,22 @@ export function caminhoDoCongresso(filtros: Partial<FiltrosDoCongresso>): string
   return query ? `/congresso?${query}` : '/congresso';
 }
 
+export const ERRO_MINIMO_DA_BUSCA_DE_VOTACOES = `Digite pelo menos ${MINIMO_DA_BUSCA_DE_VOTACOES} letras ou números para filtrar por texto.`;
+
+/**
+ * Valida a busca de votações contra `MINIMO_DA_BUSCA_DE_VOTACOES` usando a mesma normalização
+ * de `coleta.ts`. Campo vazio é válido (a busca é opcional); retorna mensagem só quando há texto
+ * digitado com menos de 2 letras ou números.
+ */
+export function erroDaBuscaDeVotacoes(busca: string): string | undefined {
+  if (busca.trim() === '') return undefined;
+  const letras = paraBusca(busca).replace(/ /g, '').length;
+  return letras < MINIMO_DA_BUSCA_DE_VOTACOES ? ERRO_MINIMO_DA_BUSCA_DE_VOTACOES : undefined;
+}
+
 export function temFiltro(filtros: FiltrosDoCongresso): boolean {
-  return filtros.casa !== null || filtros.tema !== null || filtros.mostrar === 'tudo' || filtros.busca !== '';
+  const buscaAtiva = filtros.busca !== '' && !erroDaBuscaDeVotacoes(filtros.busca);
+  return filtros.casa !== null || filtros.tema !== null || filtros.mostrar === 'tudo' || buscaAtiva;
 }
 
 // Datas e horas ---------------------------------------------------------------------------------

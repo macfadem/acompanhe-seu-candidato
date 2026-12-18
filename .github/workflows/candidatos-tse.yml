@@ -67,9 +67,11 @@ jobs:
             echo "::notice title=Candidatos TSE::Depois de ${CORTE_BR} a importação de ${ANO} só roda manualmente."
             echo "seguir=nao" >> "$GITHUB_OUTPUT"
           else
-            echo "seguir=sim" >> "$GITHUB_OUTPUT"
-            echo "ano=$ANO" >> "$GITHUB_OUTPUT"
-            echo "corte=$CORTE" >> "$GITHUB_OUTPUT"
+            {
+              echo "seguir=sim"
+              echo "ano=$ANO"
+              echo "corte=$CORTE"
+            } >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.ciclo.outputs.seguir == 'sim'

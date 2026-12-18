@@ -84,4 +84,23 @@ describe('PaginaDoCongresso', () => {
     expect(html).not.toContain('ficam de fora');
     expect(html).not.toContain('fica de fora');
   });
+
+  it('mostra erro na busca curta, não conta como filtro ativo e omite q inválido do recorte e dos links', async () => {
+    const elemento = await PaginaDoCongresso({ searchParams: Promise.resolve({ q: 'a' }) });
+    const html = renderToStaticMarkup(elemento);
+
+    expect(listarSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        busca: undefined,
+      }),
+    );
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('<strong>Erro:</strong> Digite pelo menos 2 letras ou números para filtrar por texto.');
+    expect(html).toContain('2 votações.');
+    expect(html).not.toContain('2 votações com estes filtros.');
+    expect(html).toContain('href="/congresso?mostrar=tudo">Mostrar tudo</a>');
+    expect(html).toContain('>Limpar filtros</a>');
+  });
 });

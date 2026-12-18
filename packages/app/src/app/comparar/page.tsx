@@ -41,16 +41,21 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
   const escolhidos = lerIdsParaComparar(p).flatMap((id) => porId.get(id) ?? []);
   const ids = escolhidos.map((x) => x.id);
   const lotado = escolhidos.length >= MAXIMO_PARA_COMPARAR;
+  const podeComparar = escolhidos.length >= 2;
 
-  const selecionados = await Promise.all(
-    escolhidos.map(async (parlamentar) => {
-      const registros = await fonte.registrosResumidosDoParlamentar(parlamentar.id);
-      return { parlamentar, registros, resumo: resumirRegistros(registros) };
-    }),
-  );
-  const categorias = CATEGORIAS_VOTO.filter((c) => selecionados.some((s) => s.resumo.porCategoria[c] > 0));
-  const emComum = votacoesEmComum(selecionados);
-  const casasDiferentes = new Set(escolhidos.map((x) => x.casa)).size > 1;
+  const selecionados = podeComparar
+    ? await Promise.all(
+        escolhidos.map(async (parlamentar) => {
+          const registros = await fonte.registrosResumidosDoParlamentar(parlamentar.id);
+          return { parlamentar, registros, resumo: resumirRegistros(registros) };
+        }),
+      )
+    : [];
+  const categorias = podeComparar
+    ? CATEGORIAS_VOTO.filter((c) => selecionados.some((s) => s.resumo.porCategoria[c] > 0))
+    : [];
+  const emComum = podeComparar ? votacoesEmComum(selecionados) : [];
+  const casasDiferentes = podeComparar && new Set(escolhidos.map((x) => x.casa)).size > 1;
   const achados = valida ? buscarParlamentares(todos, consulta).filter((x) => !ids.includes(x.id)) : [];
 
   return (
@@ -119,7 +124,7 @@ export default async function PaginaDeComparar({ searchParams }: Props) {
         <ContagemStatus className="vazio">Inclua pelo menos mais uma pessoa para comparar.</ContagemStatus>
       ) : null}
 
-      {escolhidos.length >= 2 ? (
+      {podeComparar ? (
         <>
           <section className="secao" aria-labelledby="titulo-campos">
             <h2 id="titulo-campos">Os mesmos campos</h2>
