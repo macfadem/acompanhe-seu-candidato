@@ -141,7 +141,7 @@ describe('fonte do Supabase: o mesmo resultado da fonte do arquivo', () => {
 });
 
 describe('fonte do Supabase: memória e falhas', () => {
-  it('guarda parlamentares e votações pela validade e depois lê de novo em segundo plano', async () => {
+  it('guarda parlamentares e votações pela validade e depois lê de novo em segundo plano de forma independente', async () => {
     const rede = postgrestDeMentira();
     let agora = 0;
     const pendentes: Array<Promise<void>> = [];
@@ -153,15 +153,34 @@ describe('fonte do Supabase: memória e falhas', () => {
         pendentes.push(tarefa());
       },
     });
+
     await fonte.listarParlamentares();
-    const primeiros = rede.pedidos.length;
+    const pedidosParlamentarIniciais = rede.pedidos.filter((p) => p.tabela === 'parlamentar').length;
+    expect(pedidosParlamentarIniciais).toBeGreaterThan(0);
+    expect(rede.pedidos.filter((p) => p.tabela === 'votacao')).toHaveLength(0);
+
     await fonte.listarVotacoes();
-    expect(rede.pedidos.length).toBe(primeiros);
+    const pedidosVotacaoIniciais = rede.pedidos.filter((p) => p.tabela === 'votacao').length;
+    expect(pedidosVotacaoIniciais).toBeGreaterThan(0);
+
+    // Dentro da validade, nenhuma tabela dispara nova leitura.
+    await fonte.listarParlamentares();
+    await fonte.listarVotacoes();
+    expect(rede.pedidos.filter((p) => p.tabela === 'parlamentar')).toHaveLength(pedidosParlamentarIniciais);
+    expect(rede.pedidos.filter((p) => p.tabela === 'votacao')).toHaveLength(pedidosVotacaoIniciais);
+
+    // Após expirar TTL, atualizar parlamentares não atualiza votações (e vice-versa).
     agora = 1001;
     await fonte.listarParlamentares();
     expect(pendentes).toHaveLength(1);
-    await Promise.all(pendentes);
-    expect(rede.pedidos.length).toBe(primeiros * 2);
+    await Promise.all(pendentes.splice(0));
+    expect(rede.pedidos.filter((p) => p.tabela === 'parlamentar')).toHaveLength(pedidosParlamentarIniciais * 2);
+    expect(rede.pedidos.filter((p) => p.tabela === 'votacao')).toHaveLength(pedidosVotacaoIniciais);
+
+    await fonte.listarVotacoes();
+    expect(pendentes).toHaveLength(1);
+    await Promise.all(pendentes.splice(0));
+    expect(rede.pedidos.filter((p) => p.tabela === 'votacao')).toHaveLength(pedidosVotacaoIniciais * 2);
   });
 
   it('devolve o cache expirado sem bloquear enquanto o fetch lento atualiza em segundo plano', async () => {
@@ -989,10 +1008,10 @@ describe('reaproveitamento de cache derivado entre atualizações do Supabase', 
     await fonte.listarVotacoes({ tipos: ['decisao', 'autoridade'], tema: 'educacao', busca: 'escola', contarSemTipos: true });
     await fonte.listarVotacoes({ busca: 'hospitais' });
 
-    // Expira TTL e conclui atualização em segundo plano para v2
+    // Expira TTL e conclui atualização em segundo plano de votações para v2
     versao = 2;
     agora = 2000;
-    await fonte.listarParlamentares();
+    await fonte.listarVotacoes();
     await Promise.all(pendentes.splice(0));
 
     vi.clearAllMocks();
@@ -1021,5 +1040,297 @@ describe('reaproveitamento de cache derivado entre atualizações do Supabase', 
     expect(classificacao.temasDaVotacao).not.toHaveBeenCalled();
     // Apenas o termo 'escola' é normalizado (1 chamada)
     expect(classificacao.normalizarTexto).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('regressão: caches independentes por tabela e sobreposição de consultas de votos', () => {
+  it('listarParlamentares e buscarParlamentar a frio fazem zero requisições a /rest/v1/votacao e /rest/v1/voto', async () => {
+    const rede1 = postgrestDeMentira();
+    const fonte1 = criarFonteDoSupabase(config, { fetch: rede1.fetch });
+    const todos = await fonte1.listarParlamentares();
+    expect(todos.length).toBeGreaterThan(0);
+    expect(rede1.pedidos.some((p) => p.tabela === 'parlamentar')).toBe(true);
+    expect(rede1.pedidos.filter((p) => p.tabela === 'votacao')).toHaveLength(0);
+    expect(rede1.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(0);
+
+    const rede2 = postgrestDeMentira();
+    const fonte2 = criarFonteDoSupabase(config, { fetch: rede2.fetch });
+    const primeiro = todos[0]!;
+    expect(await fonte2.buscarParlamentar(primeiro.casa, primeiro.idCasa)).toEqual(primeiro);
+    expect(await fonte2.buscarParlamentar('camara', 'nao-existe')).toBeNull();
+    expect(rede2.pedidos.some((p) => p.tabela === 'parlamentar')).toBe(true);
+    expect(rede2.pedidos.filter((p) => p.tabela === 'votacao')).toHaveLength(0);
+    expect(rede2.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(0);
+  });
+
+  it('listarVotacoes, buscarResumoVotacao e buscarVotacao não nominal/ausente fazem zero requisições a /rest/v1/parlamentar', async () => {
+    const base = coleta({
+      parlamentares: [parlamentar('camara:1', 'Ana')],
+      votacoes: [
+        votacao('camara:10-1', '2026-10-20', { nominal: false, placar: null }),
+        votacao('camara:10-2', '2026-10-21', { nominal: true }),
+      ],
+      votos: [voto('camara:10-2', 'camara:1')],
+    });
+
+    const rede1 = postgrestDeMentira(base);
+    const fonte1 = criarFonteDoSupabase(config, { fetch: rede1.fetch });
+    expect((await fonte1.listarVotacoes()).itens).toHaveLength(2);
+    expect(rede1.pedidos.some((p) => p.tabela === 'votacao')).toBe(true);
+    expect(rede1.pedidos.filter((p) => p.tabela === 'parlamentar')).toHaveLength(0);
+    expect(rede1.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(0);
+
+    const rede2 = postgrestDeMentira(base);
+    const fonte2 = criarFonteDoSupabase(config, { fetch: rede2.fetch });
+    expect((await fonte2.buscarResumoVotacao('camara', '10-1'))?.id).toBe('camara:10-1');
+    expect(await fonte2.buscarResumoVotacao('camara', 'nao-existe')).toBeNull();
+    expect(rede2.pedidos.some((p) => p.tabela === 'votacao')).toBe(true);
+    expect(rede2.pedidos.filter((p) => p.tabela === 'parlamentar')).toHaveLength(0);
+    expect(rede2.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(0);
+
+    const rede3 = postgrestDeMentira(base);
+    const fonte3 = criarFonteDoSupabase(config, { fetch: rede3.fetch });
+    expect(await fonte3.buscarVotacao('camara', 'nao-existe')).toBeNull();
+    expect((await fonte3.buscarVotacao('camara', '10-1'))?.votos).toEqual([]);
+    expect(rede3.pedidos.some((p) => p.tabela === 'votacao')).toBe(true);
+    expect(rede3.pedidos.filter((p) => p.tabela === 'parlamentar')).toHaveLength(0);
+    expect(rede3.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(0);
+  });
+
+  it('registrosDoParlamentar a frio inicia /rest/v1/voto antes de /rest/v1/votacao terminar a paginação', async () => {
+    const votacoes = Array.from({ length: 5 }, (_, i) =>
+      votacao(`camara:100-${i + 1}`, `2026-01-0${i + 1}`, { nominal: i % 2 === 0 }),
+    );
+    const base = coleta({
+      parlamentares: [parlamentar('camara:1', 'Ana'), parlamentar('senado:2', 'Bruno')],
+      votacoes,
+      votos: [voto('camara:100-1', 'camara:1'), voto('camara:100-5', 'camara:1')],
+    });
+
+    const rede = postgrestDeMentira(base);
+    const arquivo = criarFonteDaColeta(lerColeta(base, 'sintetica'), { tipo: 'exemplo' });
+
+    let liberarPagina2Votacao!: () => void;
+    const barreiraVotacao = new Promise<void>((resolve) => {
+      liberarPagina2Votacao = resolve;
+    });
+    let paginasVotacao = 0;
+    let votoIniciouAntesDeVotacaoTerminar = false;
+    let votacaoTerminou = false;
+
+    const fetchComBarreira = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+      if (tabela === 'votacao') {
+        paginasVotacao += 1;
+        if (paginasVotacao === 2) {
+          // Só termina a paginação de `votacao` depois que `/rest/v1/voto` tiver sido iniciado.
+          await barreiraVotacao;
+          votacaoTerminou = true;
+        }
+      }
+      if (tabela === 'voto') {
+        if (!votacaoTerminou) votoIniciouAntesDeVotacaoTerminar = true;
+        liberarPagina2Votacao();
+      }
+      return rede.fetch(entrada, init);
+    }) as typeof fetch;
+
+    const fonte = criarFonteDoSupabase(config, { fetch: fetchComBarreira, tamanhoDaPagina: 2 });
+    const registros = await fonte.registrosDoParlamentar('camara:1');
+
+    expect(votoIniciouAntesDeVotacaoTerminar).toBe(true);
+    expect(paginasVotacao).toBeGreaterThanOrEqual(2);
+    expect(registros).toEqual(await arquivo.registrosDoParlamentar('camara:1'));
+    expect(await fonte.registrosDoParlamentar('camara:desconhecido')).toEqual([]);
+  });
+
+  it('votosDoParlamentar a frio sobrepõe /rest/v1/voto com /rest/v1/votacao sem consultar /rest/v1/parlamentar', async () => {
+    const votacoes = Array.from({ length: 5 }, (_, i) => votacao(`camara:200-${i + 1}`, `2026-02-0${i + 1}`));
+    const base = coleta({
+      parlamentares: [parlamentar('camara:1', 'Ana')],
+      votacoes,
+      votos: [voto('camara:200-1', 'camara:1'), voto('camara:200-4', 'camara:1')],
+    });
+    const rede = postgrestDeMentira(base);
+    const arquivo = criarFonteDaColeta(lerColeta(base, 'sintetica'), { tipo: 'exemplo' });
+
+    let liberarVotacao!: () => void;
+    const barreiraVotacao = new Promise<void>((resolve) => {
+      liberarVotacao = resolve;
+    });
+    let votoIniciouAntesDeVotacaoTerminar = false;
+    let votacaoTerminou = false;
+
+    const fetchComBarreira = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+      if (tabela === 'votacao') {
+        await barreiraVotacao;
+        votacaoTerminou = true;
+      }
+      if (tabela === 'voto') {
+        if (!votacaoTerminou) votoIniciouAntesDeVotacaoTerminar = true;
+        liberarVotacao();
+      }
+      return rede.fetch(entrada, init);
+    }) as typeof fetch;
+
+    const fonte = criarFonteDoSupabase(config, { fetch: fetchComBarreira });
+    const pagina = await fonte.votosDoParlamentar('camara:1');
+
+    expect(votoIniciouAntesDeVotacaoTerminar).toBe(true);
+    expect(rede.pedidos.filter((p) => p.tabela === 'parlamentar')).toHaveLength(0);
+    expect(pagina).toEqual(await arquivo.votosDoParlamentar('camara:1'));
+  });
+
+  it('buscarVotacao nominal busca parlamentares e votos em paralelo', async () => {
+    const base = coleta({
+      parlamentares: [parlamentar('camara:1', 'Carlos'), parlamentar('camara:2', 'Ana')],
+      votacoes: [votacao('camara:300-1', '2026-03-01', { nominal: true })],
+      votos: [voto('camara:300-1', 'camara:1'), voto('camara:300-1', 'camara:2')],
+    });
+    const rede = postgrestDeMentira(base);
+    const arquivo = criarFonteDaColeta(lerColeta(base, 'sintetica'), { tipo: 'exemplo' });
+
+    let liberarParlamentar!: () => void;
+    const barreiraParlamentar = new Promise<void>((resolve) => {
+      liberarParlamentar = resolve;
+    });
+    let votoIniciouDuranteParlamentar = false;
+    let parlamentarTerminou = false;
+
+    const fetchComBarreira = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+      if (tabela === 'parlamentar') {
+        await barreiraParlamentar;
+        parlamentarTerminou = true;
+      }
+      if (tabela === 'voto') {
+        if (!parlamentarTerminou) votoIniciouDuranteParlamentar = true;
+        liberarParlamentar();
+      }
+      return rede.fetch(entrada, init);
+    }) as typeof fetch;
+
+    const fonte = criarFonteDoSupabase(config, { fetch: fetchComBarreira });
+    const detalhe = await fonte.buscarVotacao('camara', '300-1');
+
+    expect(votoIniciouDuranteParlamentar).toBe(true);
+    expect(detalhe).toEqual(await arquivo.buscarVotacao('camara', '300-1'));
+  });
+
+  it('falha ao atualizar uma tabela ativa backoff apenas nela e preserva cache expirado das duas tabelas', async () => {
+    const rede = postgrestDeMentira();
+    let agora = 0;
+    const pendentes: Array<Promise<void>> = [];
+    const tabelasFalhando = new Set<string>();
+
+    let tentativasVotacao = 0;
+    const fetchSeletivo = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+      if (tabela === 'votacao') tentativasVotacao += 1;
+      if (tabelasFalhando.has(tabela)) {
+        return new Response(JSON.stringify({ code: '503' }), { status: 503 });
+      }
+      return rede.fetch(entrada, init);
+    }) as typeof fetch;
+
+    const fonte = criarFonteDoSupabase(config, {
+      fetch: fetchSeletivo,
+      agora: () => agora,
+      validadeEmMs: 1000,
+      esperaAposFalhaEmMs: 30_000,
+      maxEsperaAposFalhaEmMs: 100_000,
+      agendarEmSegundoPlano: (tarefa) => {
+        pendentes.push(tarefa());
+      },
+    });
+
+    const drenar = async () => {
+      await Promise.all(pendentes.splice(0));
+    };
+
+    const parlamentaresAntes = await fonte.listarParlamentares();
+    const votacoesAntes = await fonte.listarVotacoes();
+    const pedidosP1 = rede.pedidos.filter((p) => p.tabela === 'parlamentar').length;
+    const pedidosV1 = rede.pedidos.filter((p) => p.tabela === 'votacao').length;
+
+    // Expira TTL: `votacao` falha (entra em backoff de 30s), `parlamentar` atualiza normalmente.
+    tabelasFalhando.add('votacao');
+    agora = 2_000;
+    expect(await fonte.listarVotacoes()).toEqual(votacoesAntes);
+    expect(await fonte.listarParlamentares()).toEqual(parlamentaresAntes);
+    await drenar();
+
+    const pedidosP2 = rede.pedidos.filter((p) => p.tabela === 'parlamentar').length;
+    const pedidosV2 = rede.pedidos.filter((p) => p.tabela === 'votacao').length;
+    const tentativasVotacaoAposFalha = tentativasVotacao;
+    expect(pedidosP2).toBeGreaterThan(pedidosP1);
+    expect(pedidosV2).toBe(pedidosV1); // falhou antes de chegar em rede.fetch
+    expect(tentativasVotacaoAposFalha).toBeGreaterThan(pedidosV1);
+
+    // Em t = 3_500 (dentro do backoff de 30s de votacao, mas após TTL de parlamentar):
+    // parlamentar atualiza normalmente, votacao não tenta de novo e devolve o cache expirado.
+    agora = 3_500;
+    expect(await fonte.listarVotacoes()).toEqual(votacoesAntes);
+    expect(pendentes).toHaveLength(0); // votacao em backoff, nenhum refresh agendado
+    expect(tentativasVotacao).toBe(tentativasVotacaoAposFalha);
+
+    expect(await fonte.listarParlamentares()).toEqual(parlamentaresAntes);
+    expect(pendentes).toHaveLength(1); // parlamentar sem backoff, refresh agendado
+    await drenar();
+    expect(rede.pedidos.filter((p) => p.tabela === 'parlamentar').length).toBeGreaterThan(pedidosP2);
+    expect(tentativasVotacao).toBe(tentativasVotacaoAposFalha);
+
+    // Após fim do backoff de votacao (t = 32_000) com recuperação, votacao atualiza normalmente.
+    tabelasFalhando.delete('votacao');
+    agora = 32_000;
+    expect(await fonte.listarVotacoes()).toEqual(votacoesAntes);
+    expect(pendentes).toHaveLength(1);
+    await drenar();
+    expect(rede.pedidos.filter((p) => p.tabela === 'votacao').length).toBeGreaterThan(pedidosV1);
+  });
+
+  it('evita unhandledRejection quando requisições concorrentes falham parcialmente', async () => {
+    const base = coleta({
+      parlamentares: [parlamentar('camara:1', 'Ana')],
+      votacoes: [votacao('camara:10-1', '2026-10-20', { nominal: true })],
+      votos: [voto('camara:10-1', 'camara:1')],
+    });
+
+    const rejeicoesNaoTratadas: unknown[] = [];
+    const aoRejeitar = (motivo: unknown) => {
+      rejeicoesNaoTratadas.push(motivo);
+    };
+    process.on('unhandledRejection', aoRejeitar);
+
+    try {
+      const criarFetchParcial = (falhas: Record<string, number>) => {
+        const rede = postgrestDeMentira(base);
+        return (async (entrada: string | URL | Request, init?: RequestInit) => {
+          const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+          const status = falhas[tabela];
+          if (status) {
+            await new Promise((resolve) => setTimeout(resolve, tabela === 'voto' ? 5 : 1));
+            return new Response(JSON.stringify({ code: String(status) }), { status });
+          }
+          return rede.fetch(entrada, init);
+        }) as typeof fetch;
+      };
+
+      const fonte1 = criarFonteDoSupabase(config, { fetch: criarFetchParcial({ votacao: 503, voto: 500 }) });
+      await expect(fonte1.registrosDoParlamentar('camara:1')).rejects.toThrow(/HTTP 503/);
+
+      const fonte2 = criarFonteDoSupabase(config, { fetch: criarFetchParcial({ votacao: 503, voto: 500 }) });
+      await expect(fonte2.votosDoParlamentar('camara:1')).rejects.toThrow(/HTTP 503/);
+
+      const fonte3 = criarFonteDoSupabase(config, { fetch: criarFetchParcial({ parlamentar: 503, voto: 500 }) });
+      await expect(fonte3.buscarVotacao('camara', '10-1')).rejects.toThrow(/HTTP 503/);
+
+      // Aguarda timers/microtasks pendentes das promessas rejeitadas mais tarde.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(rejeicoesNaoTratadas).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', aoRejeitar);
+    }
   });
 });
