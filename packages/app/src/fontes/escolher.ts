@@ -10,14 +10,38 @@ import { after } from 'next/server';
 import { criarFonteDaColeta, lerColeta } from './coleta';
 import { coletaDeExemplo } from './exemplo';
 import type { FonteDeDados } from './modelo';
-import { configuracaoDoSupabase, criarFonteDoSupabase } from './supabase';
+import { configuracaoDoSupabase, criarFonteDoSupabase, ehErroForaDeEscopoDeRequisicao } from './supabase';
+
+export { ehErroForaDeEscopoDeRequisicao };
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
 
-function agendarComAfter(tarefa: () => Promise<void>): void {
+const HOSTS_LOCAIS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function validadeDeTesteLocal(url: string, ambiente: Ambiente): number | undefined {
+  const bruto = ambiente.SUPABASE_CACHE_TTL_MS?.trim();
+  if (!bruto) return undefined;
+  let hostname: string;
   try {
-    after(tarefa);
+    hostname = new URL(url).hostname;
   } catch {
+    return undefined;
+  }
+  if (!HOSTS_LOCAIS.has(hostname)) return undefined;
+  const valor = Number(bruto);
+  return Number.isInteger(valor) && valor > 0 ? valor : undefined;
+}
+
+export function agendarComAfter(
+  tarefa: () => Promise<void>,
+  agendar: (tarefa: () => Promise<void>) => void = after,
+): void {
+  try {
+    agendar(tarefa);
+  } catch (erro) {
+    if (!ehErroForaDeEscopoDeRequisicao(erro)) {
+      console.error('Next.js after(): falha inesperada ao agendar tarefa em segundo plano:', erro);
+    }
     // Fora do escopo de requisição do Next.js (ex.: testes ou scripts), a tarefa segue em memória.
   }
 }
@@ -28,12 +52,16 @@ let memoria: { chave: string; fonte: FonteDeDados } | undefined;
 export function fonteDeDados(ambiente: Ambiente = process.env): FonteDeDados {
   const caminho = ambiente.DADOS_ARQUIVO?.trim() || null;
   const supabase = caminho ? null : configuracaoDoSupabase(ambiente);
-  const chave = caminho ?? (supabase ? `supabase:${supabase.url}` : '(exemplo)');
+  const validadeEmMs = supabase ? validadeDeTesteLocal(supabase.url, ambiente) : undefined;
+  const chave = caminho ?? (supabase ? `supabase:${supabase.url}:${validadeEmMs ?? ''}` : '(exemplo)');
   if (memoria?.chave === chave) return memoria.fonte;
   const fonte = caminho
     ? fonteDoArquivo(caminho)
     : supabase
-      ? criarFonteDoSupabase(supabase, { agendarEmSegundoPlano: agendarComAfter })
+      ? criarFonteDoSupabase(supabase, {
+          agendarEmSegundoPlano: agendarComAfter,
+          ...(validadeEmMs !== undefined ? { validadeEmMs } : {}),
+        })
       : fonteDeExemplo();
   memoria = { chave, fonte };
   return fonte;

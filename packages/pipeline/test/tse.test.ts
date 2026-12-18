@@ -2,7 +2,14 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ArquivoCandidatos, contarEleitos, fonteTse, lerCandidatos, resumoCandidatos, urlDatasetTse } from '../src/tse/candidatos.js';
+import {
+  ArquivoCandidatos,
+  contarEleitos,
+  fonteTse,
+  lerCandidatos,
+  resumoCandidatos,
+  urlDatasetTse,
+} from '../src/tse/candidatos.js';
 import { conferirEleitos, tituloAnotacaoSituacao } from '../src/tse-cli.js';
 import { decodificarLatin1, linhasCsv } from '../src/tse/csv.js';
 import { gravarCandidatos } from '../src/tse/gravar-candidatos.js';
@@ -160,8 +167,7 @@ describe('candidatos do TSE (guiado pelo cabeçalho)', () => {
     longa[cab.indexOf('SQ_CANDIDATO')] = '9'.repeat(21);
     const { candidatos, avisos } = lerCandidatos(serializar([cab, longa]));
     expect(candidatos).toHaveLength(0);
-    expect(avisos).toHaveLength(1);
-    expect(avisos[0]?.tipo).toBe('linha_invalida');
+    expect(avisos.map((a) => a.tipo)).toEqual(['linha_invalida', 'nenhum_candidato']);
     expect(avisos[0]?.detalhe).toContain('SQ_CANDIDATO');
 
     const base = lerCandidatos(texto);
@@ -269,6 +275,49 @@ describe('candidatos do TSE (guiado pelo cabeçalho)', () => {
 
     expect(tituloAnotacaoSituacao(2026, 'senador')).toBe('TSE 2026 — senador por situação');
     expect(tituloAnotacaoSituacao(2030, 'deputado_federal')).toBe('TSE 2030 — deputado federal por situação');
+  });
+
+  it('ArquivoCandidatos rejeita ano fora de 2018..2100, numero <= 0 e totalização desemparelhada', () => {
+    const candidatoBase = lerCandidatos(texto).candidatos[0]!;
+    expect(ArquivoCandidatos.safeParse({ ano: 2026, candidatos: [candidatoBase] }).success).toBe(true);
+    expect(
+      ArquivoCandidatos.safeParse({
+        ano: 2026,
+        candidatos: [{ ...candidatoBase, cdSituacaoTotalizacao: null, situacaoTotalizacao: null }],
+      }).success,
+    ).toBe(true);
+
+    expect(ArquivoCandidatos.safeParse({ ano: 2017, candidatos: [] }).success).toBe(false);
+    expect(ArquivoCandidatos.safeParse({ ano: 2101, candidatos: [] }).success).toBe(false);
+    expect(ArquivoCandidatos.safeParse({ ano: 2026, candidatos: [{ ...candidatoBase, ano: 2017 }] }).success).toBe(false);
+    expect(ArquivoCandidatos.safeParse({ ano: 2026, candidatos: [{ ...candidatoBase, ano: 2101 }] }).success).toBe(false);
+    expect(ArquivoCandidatos.safeParse({ ano: 2026, candidatos: [{ ...candidatoBase, numero: 0 }] }).success).toBe(false);
+    expect(ArquivoCandidatos.safeParse({ ano: 2026, candidatos: [{ ...candidatoBase, numero: -10 }] }).success).toBe(false);
+    expect(
+      ArquivoCandidatos.safeParse({
+        ano: 2026,
+        candidatos: [{ ...candidatoBase, cdSituacaoTotalizacao: 1, situacaoTotalizacao: null }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ArquivoCandidatos.safeParse({
+        ano: 2026,
+        candidatos: [{ ...candidatoBase, cdSituacaoTotalizacao: null, situacaoTotalizacao: 'ELEITO' }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('lerCandidatos emite aviso nenhum_candidato quando há linhas mas nenhum candidato no escopo', () => {
+    const leitura = lerCandidatos(texto, 2030);
+    expect(leitura.linhas).toBe(10);
+    expect(leitura.foraDoEscopo).toBe(10);
+    expect(leitura.candidatos).toEqual([]);
+    expect(leitura.avisos).toEqual([
+      expect.objectContaining({
+        tipo: 'nenhum_candidato',
+        detalhe: expect.stringContaining('2030'),
+      }),
+    ]);
   });
 });
 

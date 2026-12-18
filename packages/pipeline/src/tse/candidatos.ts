@@ -85,22 +85,32 @@ export interface CandidatoTse {
 }
 
 export const ArquivoCandidatos = z.object({
-  ano: z.number().int(),
+  ano: z.number().int().min(2018).max(2100),
   candidatos: z.array(
-    z.object({
-      sqCandidato: z.string().regex(SQ_CANDIDATO_REGEX),
-      ano: z.number().int(),
-      cargo: z.enum(['deputado_federal', 'senador']),
-      uf: z.string().regex(/^[A-Z]{2}$/),
-      numero: z.number().int(),
-      nomeUrna: z.string().min(1),
-      nomeCivil: z.string().min(1),
-      partido: z.string().min(1),
-      federacao: z.string().nullable(),
-      cdSituacaoTotalizacao: z.number().int().nullable(),
-      situacaoTotalizacao: z.string().nullable(),
-      geradoEmTse: z.string(),
-    }),
+    z
+      .object({
+        sqCandidato: z.string().regex(SQ_CANDIDATO_REGEX),
+        ano: z.number().int().min(2018).max(2100),
+        cargo: z.enum(['deputado_federal', 'senador']),
+        uf: z.string().regex(/^[A-Z]{2}$/),
+        numero: z.number().int().positive(),
+        nomeUrna: z.string().min(1),
+        nomeCivil: z.string().min(1),
+        partido: z.string().min(1),
+        federacao: z.string().nullable(),
+        cdSituacaoTotalizacao: z.number().int().nullable(),
+        situacaoTotalizacao: z.string().nullable(),
+        geradoEmTse: z.string(),
+      })
+      .superRefine((c, ctx) => {
+        if ((c.cdSituacaoTotalizacao === null) !== (c.situacaoTotalizacao === null)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['situacaoTotalizacao'],
+            message: 'cdSituacaoTotalizacao e situacaoTotalizacao devem ser ambos nulos ou ambos preenchidos',
+          });
+        }
+      }),
   ),
 });
 
@@ -110,7 +120,8 @@ export type TipoAvisoTse =
   | 'turno_inesperado'
   | 'situacao_desconhecida'
   | 'situacao_divergente'
-  | 'candidato_repetido';
+  | 'candidato_repetido'
+  | 'nenhum_candidato';
 
 export interface AvisoTse {
   tipo: TipoAvisoTse;
@@ -241,7 +252,14 @@ export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
     }
     porSq.set(sq, candidato);
   }
-  return { ano, candidatos: [...porSq.values()], avisos: resumirAvisos(avisos), linhas: total, foraDoEscopo };
+  const candidatos = [...porSq.values()];
+  if (total > 0 && candidatos.length === 0) {
+    avisar(
+      'nenhum_candidato',
+      `Nenhum deputado federal ou senador encontrado para ${ano} em ${total} linha(s) (${foraDoEscopo} fora do escopo). Confira --ano e os códigos de cargo do TSE.`,
+    );
+  }
+  return { ano, candidatos, avisos: resumirAvisos(avisos), linhas: total, foraDoEscopo };
 }
 
 /** Até 5 avisos detalhados por tipo; o resto vira uma linha de contagem. */

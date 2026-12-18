@@ -40,10 +40,74 @@ describe('gravarColeta (Postgres em memória com as migrações)', () => {
   it('pode rodar de novo sem duplicar nada', async () => {
     await gravarColeta(db, coletaSenado());
     const segunda = await gravarColeta(db, coletaSenado());
-    expect(segunda).toMatchObject({ votacoesNovas: 0, votacoesAtualizadas: 3 });
+    expect(segunda).toMatchObject({ votacoesNovas: 0, votacoesAtualizadas: 0, votacoesMantidas: 0 });
     expect(await contar(db, 'parlamentar')).toBe(81);
     expect(await contar(db, 'votacao')).toBe(3);
     expect(await contar(db, 'voto')).toBe(243);
+  });
+
+  it('não reescreve linhas idênticas na repetição e incrementa votacoesAtualizadas quando há mudança', async () => {
+    type StatsTabela = { relname: string; ins: number; upd: number; del: number };
+    const lerStats = async (): Promise<Record<string, { ins: number; upd: number; del: number }>> => {
+      await db.query('select pg_stat_force_next_flush()');
+      const { rows } = await db.query<StatsTabela>(
+        `select relname, n_tup_ins::int as ins, n_tup_upd::int as upd, n_tup_del::int as del
+         from pg_stat_user_tables
+         where schemaname = 'public' and relname in ('parlamentar', 'votacao', 'voto')`,
+      );
+      return Object.fromEntries(rows.map((r) => [r.relname, { ins: r.ins, upd: r.upd, del: r.del }]));
+    };
+
+    await gravarColeta(db, coletaSenado(), { tamanhoLote: 50 });
+    const antesReplay = await lerStats();
+
+    // Repetição idêntica (mesmo com tamanhoLote menor que os 81 votos de cada votação):
+    // zero inserts, zero updates e zero deletes nas três tabelas.
+    const replay = await gravarColeta(db, coletaSenado(), { tamanhoLote: 50 });
+    expect(replay).toEqual({
+      parlamentares: 81,
+      votacoesNovas: 0,
+      votacoesAtualizadas: 0,
+      votacoesMantidas: 0,
+      votos: 243,
+    });
+    const depoisReplay = await lerStats();
+    for (const tabela of ['parlamentar', 'votacao', 'voto'] as const) {
+      expect(depoisReplay[tabela]).toEqual(antesReplay[tabela]);
+    }
+
+    // Alterando 1 votação, 1 voto (incluindo coluna anulável), removendo 1 voto e avançando 1 referencia_data:
+    const alterada = coletaSenado();
+    const votacao = alterada.votacoes.find((v) => v.id === 'senado:7092')!;
+    votacao.descricao = `${votacao.descricao} (retificada)`;
+    const parlamentar = alterada.parlamentares.find((p) => p.id === 'senado:5672')!;
+    parlamentar.referenciaData = '2026-06-20';
+    alterada.votos = alterada.votos.filter((v) => !(v.votacaoId === 'senado:7092' && v.parlamentarId === 'senado:5672'));
+    const votoAlterado = alterada.votos.find((v) => v.votacaoId === 'senado:7092' && v.parlamentarId === 'senado:5982')!;
+    votoAlterado.motivo = 'Justificativa retificada';
+
+    const resultadoAlterada = await gravarColeta(db, alterada, { tamanhoLote: 50 });
+    expect(resultadoAlterada).toEqual({
+      parlamentares: 81,
+      votacoesNovas: 0,
+      votacoesAtualizadas: 1,
+      votacoesMantidas: 0,
+      votos: 242,
+    });
+
+    const depoisAlterada = await lerStats();
+    expect(depoisAlterada.parlamentar!.upd - depoisReplay.parlamentar!.upd).toBe(1);
+    expect(depoisAlterada.votacao!.upd - depoisReplay.votacao!.upd).toBe(1);
+    expect(depoisAlterada.voto!.ins - depoisReplay.voto!.ins).toBe(0);
+    expect(depoisAlterada.voto!.upd - depoisReplay.voto!.upd).toBe(1);
+    expect(depoisAlterada.voto!.del - depoisReplay.voto!.del).toBe(1);
+
+    // Como referencia_data avançou para 2026-06-20, um replay com data antiga (2026-06-16) não sobrescreve partido.
+    const antiga = coletaSenado();
+    const parlamentarAntigo = antiga.parlamentares.find((p) => p.id === 'senado:5672')!;
+    parlamentarAntigo.partido = 'PARTIDO_VELHO';
+    await gravarColeta(db, antiga);
+    expect(await contar(db, 'parlamentar', `id = 'senado:5672' and partido = 'REPUBLICANOS'`)).toBe(1);
   });
 
   it('se algo falha no meio, nada é gravado (rollback)', async () => {

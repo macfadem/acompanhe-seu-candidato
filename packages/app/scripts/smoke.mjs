@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createServer as createHttpServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
@@ -129,7 +130,152 @@ function ambienteDeExemplo() {
   delete env.DADOS_ARQUIVO;
   delete env.SUPABASE_URL;
   delete env.SUPABASE_PUBLISHABLE_KEY;
+  delete env.SUPABASE_CACHE_TTL_MS;
   return env;
+}
+
+const CHAVE_PUBLICAVEL_SMOKE = 'sb_publishable_smoke_test';
+
+const DADOS_MOCK_SUPABASE = {
+  parlamentar: [
+    {
+      id: 'camara:101',
+      casa: 'camara',
+      id_casa: '101',
+      nome: 'Maria Smoke',
+      partido: 'PSM',
+      uf: 'SP',
+      referencia_data: '2026-10-28',
+    },
+  ],
+  votacao: [
+    {
+      id: 'camara:1001-1',
+      casa: 'camara',
+      id_casa: '1001-1',
+      data: '2026-10-28',
+      data_hora: '2026-10-28T15:00:00',
+      orgao: 'PLEN',
+      descricao: 'Aprovado o PL 1001 de teste do smoke.',
+      resultado: 'aprovada',
+      secreta: false,
+      nominal: true,
+      proposicao_sigla: 'PL',
+      proposicao_numero: '1001',
+      proposicao_ano: 2026,
+      proposicao_ementa: 'Projeto de lei de teste para smoke Supabase.',
+      proposicao_id_casa: '1001',
+      proposicao_url: 'https://dadosabertos.camara.leg.br/proposicoes/1001',
+      placar_sim: 1,
+      placar_nao: 0,
+      placar_abstencao: 0,
+      url_fonte: 'https://dadosabertos.camara.leg.br/votacoes/1001-1',
+      url_api: 'https://dadosabertos.camara.leg.br/api/v2/votacoes/1001-1',
+    },
+  ],
+  voto: [
+    {
+      votacao_id: 'camara:1001-1',
+      parlamentar_id: 'camara:101',
+      categoria: 'sim',
+      valor_original: 'Sim',
+      motivo: null,
+      partido: 'PSM',
+      uf: 'SP',
+    },
+  ],
+};
+
+const ROTAS_SUPABASE_OK = [
+  {
+    caminho: '/congresso',
+    marcadores: ['<h1>O que o Congresso votou</h1>', 'PL 1001'],
+  },
+  {
+    caminho: '/uf/SP',
+    marcadores: ['<h1>Quem representa São Paulo</h1>', 'Maria Smoke'],
+  },
+  {
+    caminho: '/parlamentar/camara/101',
+    marcadores: ['Maria Smoke', 'O período em números', 'Votações nominais de plenário'],
+  },
+  {
+    caminho: '/votacao/camara/1001-1',
+    marcadores: ['O que foi votado', 'Como cada partido votou', 'Maria Smoke'],
+  },
+];
+
+function iniciarMockSupabase() {
+  const contagem = { parlamentar: 0, votacao: 0, voto: 0 };
+  const servidor = createHttpServer((req, res) => {
+    const url = new URL(req.url ?? '/', `http://${HOST}`);
+    if (!url.pathname.startsWith('/rest/v1/')) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Not found' }));
+      return;
+    }
+    if (req.headers.apikey !== CHAVE_PUBLICAVEL_SMOKE) {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Invalid API key' }));
+      return;
+    }
+    const tabela = url.pathname.slice('/rest/v1/'.length);
+    if (!(tabela in DADOS_MOCK_SUPABASE)) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ message: `Unknown table ${tabela}` }));
+      return;
+    }
+    contagem[tabela] += 1;
+    let linhas = [...DADOS_MOCK_SUPABASE[tabela]];
+    for (const [coluna, valor] of url.searchParams) {
+      if (valor.startsWith('eq.')) linhas = linhas.filter((l) => String(l[coluna]) === valor.slice(3));
+      else if (valor.startsWith('gt.')) linhas = linhas.filter((l) => String(l[coluna]) > valor.slice(3));
+    }
+    const ordem = (url.searchParams.get('order') ?? 'id').split(',').map((item) => {
+      const [coluna = 'id', direcao] = item.split('.');
+      return { coluna, sinal: direcao === 'desc' ? -1 : 1 };
+    });
+    linhas.sort((a, b) => {
+      for (const { coluna, sinal } of ordem) {
+        const va = String(a[coluna]);
+        const vb = String(b[coluna]);
+        if (va !== vb) return (va < vb ? -1 : 1) * sinal;
+      }
+      return 0;
+    });
+    const limite = Number(url.searchParams.get('limit') ?? linhas.length);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(linhas.slice(0, limite)));
+  });
+
+  return new Promise((resolver, rejeitar) => {
+    servidor.on('error', rejeitar);
+    servidor.listen(0, HOST, () => {
+      const endereco = servidor.address();
+      if (!endereco || typeof endereco === 'string') {
+        servidor.close(() => rejeitar(new Error('Não foi possível iniciar mock PostgREST.')));
+        return;
+      }
+      resolver({
+        url: `http://${HOST}:${endereco.port}`,
+        contagem,
+        fechar: () =>
+          new Promise((ok) => {
+            servidor.close(() => ok());
+            servidor.closeAllConnections?.();
+          }),
+      });
+    });
+  });
+}
+
+async function esperarCondicao(condicao, timeoutMs, mensagemErro) {
+  const limite = Date.now() + timeoutMs;
+  while (Date.now() < limite) {
+    if (condicao()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error(mensagemErro);
 }
 
 async function encerrar(filho) {
@@ -226,9 +372,7 @@ async function conferirRota(baseUrl, caminho, statusEsperado, marcadores) {
   console.log(`OK ${resposta.status} ${caminho}`);
 }
 
-export async function principal() {
-  const require = createRequire(import.meta.url);
-  const nextBin = require.resolve('next/dist/bin/next');
+async function executarComNextStart(nextBin, env, executar) {
   const porta = await portaLivre();
   const baseUrl = `http://${HOST}:${porta}`;
   const stdout = [];
@@ -236,7 +380,7 @@ export async function principal() {
 
   const filho = spawn(process.execPath, [nextBin, 'start', '-H', HOST, '-p', String(porta)], {
     cwd: APP_DIR,
-    env: ambienteDeExemplo(),
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   filho.stdout.on('data', (chunk) => stdout.push(String(chunk)));
@@ -250,13 +394,7 @@ export async function principal() {
 
   try {
     await esperarServidor(baseUrl, filho, stdout, stderr);
-
-    for (const { caminho, marcadores } of ROTAS_OK) {
-      await conferirRota(baseUrl, caminho, 200, [...MARCADORES_COMUNS, ...marcadores]);
-    }
-    for (const caminho of ROTAS_404) {
-      await conferirRota(baseUrl, caminho, 404, MARCADORES_404);
-    }
+    await executar(baseUrl);
     conferirStderr(stderr);
   } finally {
     process.off('SIGINT', interromper);
@@ -264,6 +402,57 @@ export async function principal() {
     await encerrar(filho);
   }
   conferirStderr(stderr);
+}
+
+export async function principal() {
+  const require = createRequire(import.meta.url);
+  const nextBin = require.resolve('next/dist/bin/next');
+
+  await executarComNextStart(nextBin, ambienteDeExemplo(), async (baseUrl) => {
+    for (const { caminho, marcadores } of ROTAS_OK) {
+      await conferirRota(baseUrl, caminho, 200, [...MARCADORES_COMUNS, ...marcadores]);
+    }
+    for (const caminho of ROTAS_404) {
+      await conferirRota(baseUrl, caminho, 404, MARCADORES_404);
+    }
+  });
+
+  const mockSupabase = await iniciarMockSupabase();
+  try {
+    const envSupabase = {
+      ...ambienteDeExemplo(),
+      SUPABASE_URL: mockSupabase.url,
+      SUPABASE_PUBLISHABLE_KEY: CHAVE_PUBLICAVEL_SMOKE,
+      SUPABASE_CACHE_TTL_MS: '50',
+    };
+    await executarComNextStart(nextBin, envSupabase, async (baseUrl) => {
+      for (const { caminho, marcadores } of ROTAS_SUPABASE_OK) {
+        await conferirRota(baseUrl, caminho, 200, [...MARCADORES_COMUNS, ...marcadores]);
+      }
+      if (mockSupabase.contagem.parlamentar < 1 || mockSupabase.contagem.votacao < 1 || mockSupabase.contagem.voto < 1) {
+        throw new Error(
+          `Mock Supabase não recebeu todas as leituras esperadas: ${JSON.stringify(mockSupabase.contagem)}`,
+        );
+      }
+
+      const antesParlamentar = mockSupabase.contagem.parlamentar;
+      const antesVotacao = mockSupabase.contagem.votacao;
+      await new Promise((r) => setTimeout(r, 80));
+      await conferirRota(baseUrl, '/congresso', 200, [
+        ...MARCADORES_COMUNS,
+        '<h1>O que o Congresso votou</h1>',
+        'PL 1001',
+      ]);
+      await esperarCondicao(
+        () => mockSupabase.contagem.parlamentar > antesParlamentar && mockSupabase.contagem.votacao > antesVotacao,
+        5_000,
+        `Mock Supabase não recebeu atualização em segundo plano via after(): ${JSON.stringify(mockSupabase.contagem)}`,
+      );
+      console.log('OK Supabase mock + atualização em segundo plano via after()');
+    });
+  } finally {
+    await mockSupabase.fechar();
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

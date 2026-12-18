@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import type { Alvo } from '../src/spike/executar.js';
 import { executarSpikeCli } from '../src/spike-noticias.js';
 import type { Coleta } from '../src/tipos.js';
 import { executarTseCli } from '../src/tse-cli.js';
+import { ErroFormato } from '../src/validar.js';
 import type { ParlamentarLista } from '../src/vinculo/listas.js';
 import { executarVinculoCli } from '../src/vinculo-cli.js';
 
@@ -207,6 +208,46 @@ describe('cli.ts (votacoes)', () => {
     const arquivo = path.join(pasta, 'votacoes_2026-10-01_2026-10-02.json');
     const salvo = JSON.parse(await readFile(arquivo, 'utf8')) as { avisos: unknown[] };
     expect(salvo.avisos).toHaveLength(1);
+  });
+
+  it('falha sem gravar arquivo quando o payload viola ArquivoColetaCompleto ou conferirReferencias', async () => {
+    const pastaSchema = await criarPastaTemp('cli-schema-invalido-');
+    const invalidaSchema = coletaBase();
+    invalidaSchema.votacoes[0]!.data = '01/10/2026';
+
+    await expect(
+      executarCli(['--de', '2026-10-01', '--ate', '2026-10-02', '--saida', pastaSchema], {
+        coletar: async () => invalidaSchema,
+        stdout: () => {},
+      }),
+    ).rejects.toThrow(ErroFormato);
+    expect(await readdir(pastaSchema)).toEqual([]);
+
+    const pastaRef = await criarPastaTemp('cli-ref-invalida-');
+    const invalidaRef = coletaBase();
+    invalidaRef.votos[0]!.votacaoId = 'camara:inexistente';
+
+    await expect(
+      executarCli(['--de', '2026-10-01', '--ate', '2026-10-02', '--saida', pastaRef], {
+        coletar: async () => invalidaRef,
+        stdout: () => {},
+      }),
+    ).rejects.toThrow(/referências inválidas/);
+    expect(await readdir(pastaRef)).toEqual([]);
+  });
+
+  it('janela vazia legítima (sem votações nem avisos) grava JSON válido e sai com código 0', async () => {
+    const pasta = await criarPastaTemp('cli-vazia-');
+    const codigos: number[] = [];
+    await executarCli(['--de', '2026-07-20', '--ate', '2026-07-31', '--saida', pasta], {
+      coletar: async () => ({ votacoes: [], parlamentares: [], votos: [], avisos: [] }),
+      stdout: () => {},
+      definirCodigoSaida: (c) => codigos.push(c),
+    });
+    expect(codigos).toEqual([]);
+    const arquivo = path.join(pasta, 'votacoes_2026-07-20_2026-07-31.json');
+    const salvo = JSON.parse(await readFile(arquivo, 'utf8')) as { votacoes: unknown[] };
+    expect(salvo.votacoes).toEqual([]);
   });
 });
 
@@ -483,5 +524,29 @@ describe('tse-cli.ts e vinculo-cli.ts (e round-trip)', () => {
     expect(saidaVinculo.some((l) => l.includes('::warning title=Vínculo — sugestões para revisar (1)::'))).toBe(true);
     const resumoVinculo = await readFile(resumoVinculoPath, 'utf8');
     expect(resumoVinculo).toContain('Banco: 4 vínculos gravados (antes: 0).');
+  });
+
+  it('tse-cli: sai com código 1 e não grava JSON quando CSV não vazio gera zero candidatos', async () => {
+    const pasta = await criarPastaTemp('tse-sem-candidatos-');
+    const resumoPath = path.join(pasta, 'summary.md');
+    const saida: string[] = [];
+    const avisos: string[] = [];
+    const codigos: number[] = [];
+    const gravarCandidatos = vi.fn();
+
+    // Fixture tem linhas de 2026; pedir --ano 2030 deixa todas fora do escopo (linhas > 0, candidatos === 0).
+    await executarTseCli(['--arquivo', FIXTURE_TSE, '--ano', '2030', '--saida', pasta, '--gravar'], {
+      env: { GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: resumoPath },
+      stdout: (l) => saida.push(l),
+      warn: (l) => avisos.push(l),
+      definirCodigoSaida: (c) => codigos.push(c),
+      gravarCandidatos,
+    });
+
+    expect(codigos).toEqual([1]);
+    expect(avisos.some((a) => a.includes('Nenhum deputado federal ou senador encontrado para 2030'))).toBe(true);
+    expect(saida.some((l) => l.startsWith('::error title=TSE 2030 — nenhum candidato::'))).toBe(true);
+    expect(gravarCandidatos).not.toHaveBeenCalled();
+    expect(await readdir(pasta)).toEqual(['summary.md']);
   });
 });

@@ -12,10 +12,11 @@ import {
   urlVotacaoCamara,
   urlVotosCamara,
   validarUrlPaginacaoCamara,
-  type VotacaoItemCamara,
+  VotacaoItemCamara,
   type VotoCamara,
 } from '../src/camara.js';
 import { ErroHttp } from '../src/http.js';
+import type { Aviso } from '../src/tipos.js';
 import { ErroFormato, validar } from '../src/validar.js';
 import { clienteFalso, fixture } from './apoio.js';
 
@@ -42,15 +43,60 @@ const IDS_PLENARIO = [
 ];
 
 describe('Câmara — lista de votações', () => {
-  it('mesmo se o filtro da API falhar, só ficam votações de plenário (PLEN)', async () => {
+  it('mesmo se o filtro da API falhar, só ficam votações de plenário (PLEN) e emite avisos estruturados para outros órgãos', async () => {
     const proxima = lista.links?.find((l) => l.rel === 'next')?.href ?? '';
     const cliente = clienteFalso({
       [urlListaVotacoesCamara('2026-06-01', '2026-06-30')]: fixture('camara-votacoes-lista-2026-06.json'),
       [proxima]: { dados: [], links: [] },
     });
-    const itens = await listarVotacoesPlenarioCamara(cliente, '2026-06-01', '2026-06-30');
+    const avisos: Aviso[] = [];
+    const itens = await listarVotacoesPlenarioCamara(cliente, '2026-06-01', '2026-06-30', 3, avisos);
     expect(itens.map((i) => i.id).sort()).toEqual([...IDS_PLENARIO].sort());
     expect(cliente.chamadas).toHaveLength(2); // seguiu a paginação até o fim
+    expect(avisos).toHaveLength(6);
+    expect(avisos.every((a) => a.tipo === 'formato_inesperado')).toBe(true);
+    expect(avisos).toContainEqual(
+      expect.objectContaining({
+        tipo: 'formato_inesperado',
+        votacaoId: 'camara:2611652-7',
+        detalhe: expect.stringContaining('siglaOrgao="CN"'),
+      }),
+    );
+  });
+
+  it('rejeita data fora de AAAA-MM-DD em VotacaoItemCamara e UF inválida em VotoCamara, normalizando UF em branco para null', () => {
+    const baseItem = item('2382675-97');
+    expect(() => validar(VotacaoItemCamara, { ...baseItem, data: '17/06/2026' }, 'item')).toThrow(ErroFormato);
+    expect(() => validar(VotacaoItemCamara, { ...baseItem, data: '2026-6-17' }, 'item')).toThrow(ErroFormato);
+
+    const baseVoto = votosTrecho[0]!;
+    expect(() =>
+      validar(
+        RespostaVotosCamara,
+        { dados: [{ ...baseVoto, deputado_: { ...baseVoto.deputado_, siglaUf: 'sp' } }] },
+        'votos',
+      ),
+    ).toThrow(ErroFormato);
+    expect(() =>
+      validar(
+        RespostaVotosCamara,
+        { dados: [{ ...baseVoto, deputado_: { ...baseVoto.deputado_, siglaUf: 'SAO' } }] },
+        'votos',
+      ),
+    ).toThrow(ErroFormato);
+
+    const comUfBranca = validar(
+      RespostaVotosCamara,
+      {
+        dados: [
+          { ...baseVoto, deputado_: { ...baseVoto.deputado_, id: 1, siglaUf: '' } },
+          { ...baseVoto, deputado_: { ...baseVoto.deputado_, id: 2, siglaUf: '   ' } },
+          { ...baseVoto, deputado_: { ...baseVoto.deputado_, id: 3, siglaUf: null } },
+        ],
+      },
+      'votos',
+    );
+    expect(comUfBranca.dados.map((v) => v.deputado_.siglaUf)).toEqual([null, null, null]);
   });
 
   it('a URL pede só o plenário (idOrgao=180), em ordem cronológica', () => {
@@ -494,5 +540,42 @@ describe('Câmara — coleta completa (cliente falso)', () => {
     const coleta = await coletarCamara(cliente, '2026-01-01', '2026-03-31', 2);
     expect(coleta.votacoes).toHaveLength(3);
     expect(cliente.maxSimultaneas).toBe(2);
+  });
+
+  it('coletarCamara isola votação com UF inválida e propaga avisos de siglaOrgao diferente de PLEN', async () => {
+    const base = item('2382675-97');
+    const outra = item('2633410-8');
+    const votoBase = votosTrecho[0]!;
+    const cliente = clienteFalso({
+      [urlListaVotacoesCamara('2026-06-17', '2026-06-17')]: {
+        dados: [
+          { ...base, id: '999-nao-plen', siglaOrgao: 'CCJC' },
+          outra,
+          base,
+        ],
+        links: [],
+      },
+      [urlVotosCamara(outra.id)]: {
+        dados: [{ ...votoBase, deputado_: { ...votoBase.deputado_, siglaUf: 'INVALIDA' } }],
+      },
+      [urlVotacaoCamara(outra.id)]: { dados: { id: outra.id, proposicoesAfetadas: [] } },
+      [urlVotosCamara(base.id)]: { dados: [] },
+      [urlVotacaoCamara(base.id)]: fixture('camara-votacao-2382675-97.json'),
+    });
+
+    const coleta = await coletarCamara(cliente, '2026-06-17', '2026-06-17');
+    expect(coleta.votacoes.map((v) => v.id)).toEqual([`camara:${base.id}`]);
+    expect(coleta.avisos).toEqual([
+      expect.objectContaining({
+        tipo: 'formato_inesperado',
+        votacaoId: 'camara:999-nao-plen',
+        detalhe: expect.stringContaining('siglaOrgao="CCJC"'),
+      }),
+      expect.objectContaining({
+        tipo: 'formato_inesperado',
+        votacaoId: `camara:${outra.id}`,
+        detalhe: expect.stringContaining('siglaUf'),
+      }),
+    ]);
   });
 });
