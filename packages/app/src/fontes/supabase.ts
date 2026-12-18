@@ -14,6 +14,7 @@ import {
   LinhaParlamentar,
   LinhaVotacao,
   LinhaVoto,
+  type OpcoesValidacaoVotacao,
   parlamentarDaLinha,
   parlamentaresDasLinhas,
   votacaoDaLinha,
@@ -101,10 +102,12 @@ export function configuracaoDoSupabase(ambiente: Ambiente): ConfiguracaoDoSupaba
 
 // Linhas das tabelas (supabase/migrations) ---------------------------------------------------
 
-const linhaVotacao = LinhaVotacao.safeExtend({
+export const linhaVotacao = LinhaVotacao.safeExtend({
   proposicao_url: link.nullable(),
   url_fonte: link,
 });
+
+export const opcoesValidacaoVotacao: OpcoesValidacaoVotacao = { validarLink: ehLinkHttp };
 
 const linhasParlamentar = z.array(LinhaParlamentar);
 const linhasVotacao = z.array(linhaVotacao);
@@ -220,7 +223,7 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       parlamentares:
         parlamentaresDasLinhas(brutosP) ?? lerLinhas(linhasParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha),
       votacoes:
-        votacoesDasLinhas(brutosV, { validarLink: ehLinkHttp }) ??
+        votacoesDasLinhas(brutosV, opcoesValidacaoVotacao) ??
         lerLinhas(linhasVotacao, 'votacao', brutosV).map(votacaoDaLinha),
       votos: [],
     };
