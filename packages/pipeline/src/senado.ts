@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { data, ufOpcional } from './arquivo-coleta.js';
 import { classificarVotoSenado } from './categorias.js';
 import { janelasMensais } from './datas.js';
 import { type ClienteHttp, limitador } from './http.js';
@@ -17,7 +18,7 @@ const VotoSenado = z.object({
   codigoParlamentar: z.number(),
   nomeParlamentar: z.string(),
   siglaPartidoParlamentar: z.string().nullish(),
-  siglaUFParlamentar: z.string().nullish(),
+  siglaUFParlamentar: ufOpcional,
   siglaVotoParlamentar: z.string(),
   descricaoVotoParlamentar: z.string().nullish(),
 });
@@ -25,7 +26,7 @@ const VotoSenado = z.object({
 export const VotacaoSenado = z.object({
   codigoSessaoVotacao: z.number(),
   codigoMateria: z.number().nullish(),
-  dataSessao: z.string(),
+  dataSessao: data,
   sigla: z.string().nullish(),
   numero: z.union([z.string(), z.number()]).nullish(),
   /** Ano da matéria (não da sessão). */
@@ -172,7 +173,19 @@ const ColegiadoSenado = z.object({
  * uma votação de plenário fora do formato fica de fora com aviso, e as outras seguem.
  */
 export function lerRespostaSenado(bruto: unknown, contexto: string): { votacoes: VotacaoSenado[]; avisos: Aviso[] } {
-  const lista = validar(z.array(z.unknown()), bruto ?? [], contexto);
+  if (bruto === null || bruto === undefined) {
+    return {
+      votacoes: [],
+      avisos: [
+        {
+          tipo: 'formato_inesperado',
+          votacaoId: 'senado:lista',
+          detalhe: `Resposta vazia (${String(bruto)}) em ${contexto} — esperado array JSON`,
+        },
+      ],
+    };
+  }
+  const lista = validar(z.array(z.unknown()), bruto, contexto);
   const votacoes: VotacaoSenado[] = [];
   const avisos: Aviso[] = [];
   for (const [i, item] of lista.entries()) {

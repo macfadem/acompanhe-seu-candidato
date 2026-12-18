@@ -13,6 +13,64 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  lint-workflows:
+    name: Lint de workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validar workflows com actionlint e shellcheck
+        env:
+          ACTIONLINT_VERSION: '1.7.12'
+          ACTIONLINT_SHA256: '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'
+        run: |
+          set -euo pipefail
+          SHELLCHECK_BIN="$(command -v shellcheck || true)"
+          if [ -z "$SHELLCHECK_BIN" ]; then
+            echo "::error title=Lint de workflows::shellcheck não encontrado no runner."
+            exit 1
+          fi
+
+          TOOL_DIR="$RUNNER_TEMP/actionlint"
+          TARBALL="$TOOL_DIR/actionlint.tar.gz"
+          mkdir -p "$TOOL_DIR"
+
+          curl -fsSL \
+            --proto =https --proto-redir =https \
+            --max-redirs 5 \
+            --connect-timeout 30 \
+            --max-time 60 \
+            --retry 3 --retry-delay 5 \
+            -o "$TARBALL" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+
+          echo "${ACTIONLINT_SHA256}  ${TARBALL}" | sha256sum -c -
+          tar -xzf "$TARBALL" -C "$TOOL_DIR" actionlint
+          "$TOOL_DIR/actionlint" -shellcheck "$SHELLCHECK_BIN"
+      - name: Conferir digest do Postgres no CI
+        run: |
+          set -euo pipefail
+          dockerfile=".github/ci-postgres/Dockerfile"
+          workflow=".github/workflows/ci.yml"
+
+          pin_image=$(awk '/^FROM[[:space:]]+postgres:/ { print $2; exit }' "$dockerfile")
+          ci_image=$(awk '/^[[:space:]]*image:[[:space:]]*postgres:/ { print $2; exit }' "$workflow")
+
+          if [ -z "$pin_image" ] || [ -z "$ci_image" ]; then
+            echo "::error title=Digest Postgres::Não foi possível localizar a imagem Postgres em ${dockerfile} ('${pin_image}') ou ${workflow} ('${ci_image}')."
+            exit 1
+          fi
+
+          if ! [[ "$pin_image" =~ ^postgres:17@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error title=Digest Postgres::Referência inválida em ${dockerfile}: '${pin_image}' (esperado postgres:17@sha256:<64 hex>)."
+            exit 1
+          fi
+
+          if [ "$ci_image" != "$pin_image" ]; then
+            echo "::error title=Digest Postgres::Divergência entre ${workflow} (${ci_image}) e ${dockerfile} (${pin_image}). Atualize services.postgres.image em ${workflow} para manter ambos sincronizados."
+            exit 1
+          fi
+
   testes:
     runs-on: ubuntu-latest
     timeout-minutes: 15

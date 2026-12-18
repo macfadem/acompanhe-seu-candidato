@@ -43,6 +43,11 @@ export interface OpcoesUpsert<K extends string> {
   extras?: Readonly<Record<string, string>>;
   /** Condição da cláusula `where` do `do update` (sem a palavra-chave `where`). */
   onde?: string;
+  /**
+   * Nome qualificado da tabela (ex.: `'public.votacao'`) para incluir automaticamente a guarda
+   * `(tabela.col1, ...) is distinct from (excluded.col1, ...)` sobre todas as colunas mutáveis.
+   */
+  soSeMudou?: string;
   /** Expressão da cláusula `returning` (sem a palavra-chave `returning`). */
   retornando?: string;
 }
@@ -61,9 +66,8 @@ export function sqlUpsert<T extends Record<string, TipoColunaPg>>(
       throw new Error(`sqlUpsert: coluna desconhecida "${col}"`);
     }
   }
-  const atribuicoes = Object.keys(colunas)
-    .filter((col) => !excluidas.has(col))
-    .map((col) => `${col} = excluded.${col}`);
+  const mutaveis = Object.keys(colunas).filter((col) => !excluidas.has(col));
+  const atribuicoes = mutaveis.map((col) => `${col} = excluded.${col}`);
   if (opcoes.extras) {
     for (const [col, expr] of Object.entries(opcoes.extras)) {
       atribuicoes.push(`${col} = ${expr}`);
@@ -73,7 +77,17 @@ export function sqlUpsert<T extends Record<string, TipoColunaPg>>(
     throw new Error('sqlUpsert requer ao menos uma coluna atualizável ou atribuição extra.');
   }
   const partes = [`on conflict (${opcoes.conflito.join(', ')}) do update set ${atribuicoes.join(', ')}`];
-  if (opcoes.onde) partes.push(`where ${opcoes.onde}`);
+  const condicoes: string[] = [];
+  if (opcoes.onde) condicoes.push(opcoes.soSeMudou ? `(${opcoes.onde})` : opcoes.onde);
+  if (opcoes.soSeMudou) {
+    if (mutaveis.length === 0) {
+      throw new Error('sqlUpsert com soSeMudou requer ao menos uma coluna mutável.');
+    }
+    const atuais = mutaveis.map((col) => `${opcoes.soSeMudou}.${col}`).join(', ');
+    const novos = mutaveis.map((col) => `excluded.${col}`).join(', ');
+    condicoes.push(`(${atuais}) is distinct from (${novos})`);
+  }
+  if (condicoes.length > 0) partes.push(`where ${condicoes.join(' and ')}`);
   if (opcoes.retornando) partes.push(`returning ${opcoes.retornando}`);
   return partes.join(' ');
 }
@@ -157,6 +171,7 @@ const ATUALIZA_PARLAMENTAR = sqlUpsert(COLUNAS_PARLAMENTAR, {
   imutaveis: ['casa', 'id_casa'],
   extras: { atualizado_em: 'now()' },
   onde: 'excluded.referencia_data >= public.parlamentar.referencia_data',
+  soSeMudou: 'public.parlamentar',
 });
 
 const ATUALIZA_VOTACAO = sqlUpsert(COLUNAS_VOTACAO, {
@@ -164,14 +179,83 @@ const ATUALIZA_VOTACAO = sqlUpsert(COLUNAS_VOTACAO, {
   imutaveis: ['casa', 'id_casa'],
   extras: { coletado_em: 'now()' },
   onde: 'excluded.nominal or not public.votacao.nominal',
+  soSeMudou: 'public.votacao',
   retornando: '(xmax = 0) as nova',
 });
 
+const ATUALIZA_VOTO = sqlUpsert(COLUNAS_VOTO, {
+  conflito: ['votacao_id', 'parlamentar_id'],
+  soSeMudou: 'public.voto',
+});
+
+const SQL_REMOVER_VOTOS_AUSENTES = `
+  delete from public.voto v
+  where v.votacao_id = any($1::text[])
+    and not exists (
+      select 1
+      from unnest($2::text[], $3::text[]) as novos(votacao_id, parlamentar_id)
+      where novos.votacao_id = v.votacao_id
+        and novos.parlamentar_id = v.parlamentar_id
+    )`;
+
 /**
- * Grava uma coleta numa única transação (tudo ou nada) e pode ser repetida sem duplicar nada:
- * - parlamentar: atualiza nome/partido/UF só com dado de data igual ou mais recente;
- * - votação: atualiza, mas nunca rebaixa uma votação com votos individuais para "sem votos";
- * - voto: substitui os votos de cada votação nominal recebida (correções da fonte entram).
+ * Remove apenas votos que deixaram de existir nas votações nominais recebidas.
+ * Agrupa por votacao_id ao dividir em lotes para manter todos os votos de uma mesma
+ * votação no mesmo comando DELETE.
+ */
+async function removerVotosAusentes(
+  db: ConexaoSql,
+  nominais: ReadonlySet<string>,
+  votosNovos: readonly LinhaVoto[],
+  tamanhoLote: number,
+): Promise<void> {
+  if (nominais.size === 0) return;
+  const tamanho = Math.max(1, Math.floor(tamanhoLote));
+  const votosPorVotacao = new Map<string, LinhaVoto[]>();
+  for (const id of nominais) votosPorVotacao.set(id, []);
+  for (const voto of votosNovos) votosPorVotacao.get(voto.votacao_id)?.push(voto);
+
+  let loteVotacoes: string[] = [];
+  let loteVotoVotacoes: string[] = [];
+  let loteParlamentares: string[] = [];
+
+  const executarLote = async (): Promise<void> => {
+    if (loteVotacoes.length === 0) return;
+    await db.query(SQL_REMOVER_VOTOS_AUSENTES, [loteVotacoes, loteVotoVotacoes, loteParlamentares]);
+    loteVotacoes = [];
+    loteVotoVotacoes = [];
+    loteParlamentares = [];
+  };
+
+  for (const [votacaoId, votos] of votosPorVotacao) {
+    if (loteVotacoes.length > 0 && (loteVotacoes.length >= tamanho || loteParlamentares.length + votos.length > tamanho)) {
+      await executarLote();
+    }
+    loteVotacoes.push(votacaoId);
+    for (const voto of votos) {
+      loteVotoVotacoes.push(voto.votacao_id);
+      loteParlamentares.push(voto.parlamentar_id);
+    }
+  }
+  await executarLote();
+}
+
+async function contarVotacoesMantidas(db: ConexaoSql, naoNominais: readonly string[], tamanhoLote: number): Promise<number> {
+  if (naoNominais.length === 0) return 0;
+  const tamanho = Math.max(1, Math.floor(tamanhoLote));
+  let total = 0;
+  for (const lote of lotes(naoNominais, tamanho)) {
+    const { rows } = await db.query('select count(*)::int as n from public.votacao where id = any($1::text[]) and nominal', [lote]);
+    total += (rows[0] as { n: number } | undefined)?.n ?? 0;
+  }
+  return total;
+}
+
+/**
+ * Grava uma coleta numa única transação (tudo ou nada) e pode ser repetida sem duplicar nem reescrever dados iguais:
+ * - parlamentar: atualiza nome/partido/UF/referência só com dado de data igual ou mais recente e diferente;
+ * - votação: atualiza só se mudou, e nunca rebaixa uma votação com votos individuais para "sem votos";
+ * - voto: aplica diff upsert por (votacao_id, parlamentar_id) e remove só pares ausentes nas votações nominais recebidas.
  */
 export async function gravarColeta(
   db: ConexaoSql,
@@ -181,6 +265,7 @@ export async function gravarColeta(
   const tamanhoLote = opcoes.tamanhoLote ?? TAMANHO_LOTE_PADRAO;
   const linhas = paraLinhasBanco(coleta);
   const nominais = new Set(coleta.votacoes.filter((v) => v.nominal).map((v) => v.id));
+  const naoNominais = linhas.votacao.filter((v) => !v.nominal).map((v) => v.id);
   const votosNovos = linhas.voto.filter((v) => nominais.has(v.votacao_id));
 
   return emTransacao(db, async () => {
@@ -188,17 +273,16 @@ export async function gravarColeta(
     const retorno = (await emLotes(db, 'votacao', COLUNAS_VOTACAO, linhas.votacao, ATUALIZA_VOTACAO, tamanhoLote)) as Array<{
       nova: boolean;
     }>;
-    if (nominais.size > 0) {
-      await db.query('delete from public.voto where votacao_id = any($1::text[])', [[...nominais]]);
-    }
-    await emLotes(db, 'voto', COLUNAS_VOTO, votosNovos, '', tamanhoLote);
+    const votacoesMantidas = await contarVotacoesMantidas(db, naoNominais, tamanhoLote);
+    await removerVotosAusentes(db, nominais, votosNovos, tamanhoLote);
+    await emLotes(db, 'voto', COLUNAS_VOTO, votosNovos, ATUALIZA_VOTO, tamanhoLote);
 
     const novas = retorno.filter((r) => r.nova).length;
     return {
       parlamentares: linhas.parlamentar.length,
       votacoesNovas: novas,
       votacoesAtualizadas: retorno.length - novas,
-      votacoesMantidas: linhas.votacao.length - retorno.length,
+      votacoesMantidas,
       votos: votosNovos.length,
     };
   });

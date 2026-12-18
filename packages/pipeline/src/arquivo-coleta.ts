@@ -3,7 +3,7 @@
  * valida o arquivo inteiro antes de abrir a conexão: arquivo fora do formato não grava nada.
  */
 import { z } from 'zod';
-import { CATEGORIAS_VOTO, type Coleta, type TipoAviso } from './tipos.js';
+import { CASAS, CATEGORIAS_VOTO, type Coleta, RESULTADOS, type TipoAviso } from './tipos.js';
 
 const TIPOS_AVISO = [
   'codigo_voto_desconhecido',
@@ -19,9 +19,10 @@ const TIPOS_AVISO = [
 export const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
 export const RE_UF = /^[A-Z]{2}$/;
 export const data = z.string().regex(RE_DATA, 'data no formato AAAA-MM-DD');
-export const casa = z.enum(['camara', 'senado']);
-export const resultado = z.enum(['aprovada', 'rejeitada', 'indefinido']);
+export const casa = z.enum(CASAS);
+export const resultado = z.enum(RESULTADOS);
 export const uf = z.string().regex(RE_UF, 'UF deve ter 2 letras maiúsculas');
+export const ufOpcional = z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? null : v), uf.nullish());
 
 export const ProposicaoArquivo = z.object({
   sigla: z.string(),

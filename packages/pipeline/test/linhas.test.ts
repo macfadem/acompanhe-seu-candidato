@@ -17,7 +17,7 @@ import {
   votoDaLinha,
   votosDasLinhas,
 } from '../src/linhas.js';
-import { CATEGORIAS_VOTO, type Coleta } from '../src/tipos.js';
+import { CASAS, CATEGORIAS_VOTO, type Coleta, RESULTADOS } from '../src/tipos.js';
 import { bancoEmMemoria, coletaSenado } from './banco-apoio.js';
 
 const PARSERS_POSTGREST = {
@@ -649,6 +649,113 @@ describe('paridade entre validadores de passagem única e esquemas Zod', () => {
       expect(LinhaVoto.safeParse(linha).success, `Zod: ${rotulo}`).toBe(false);
       expect(votosDasLinhas([linha]), `rápido: ${rotulo}`).toBeNull();
       expect(votosDasLinhas([linhaVotoValido, linha]), `rápido[1]: ${rotulo}`).toBeNull();
+    }
+  });
+});
+
+describe('paridade por introspecção de shape (cobertura de chaves, tipos, nulidade e enums)', () => {
+  const valoresCandidatos: Array<[string, unknown]> = [
+    ['undefined', undefined],
+    ['null', null],
+    ['objeto vazio', {}],
+    ['array vazio', []],
+    ['symbol', Symbol('invalido')],
+    ['boolean true', true],
+    ['boolean false', false],
+    ['string vazia', ''],
+    ['string inválida', 'valor_invalido'],
+    ['número zero', 0],
+    ['número positivo', 123],
+    ['número negativo', -1],
+    ['float', 1.5],
+    ['NaN', Number.NaN],
+    ['Infinity', Number.POSITIVE_INFINITY],
+    ['unsafe integer', Number.MAX_SAFE_INTEGER + 1],
+  ];
+
+  function verificarParidadePorShape<S extends z.ZodObject<z.ZodRawShape>, T>(
+    nome: string,
+    esquema: S,
+    validador: (linhas: readonly unknown[]) => T[] | null,
+    mapper: (linha: z.infer<S>) => T,
+    bases: ReadonlyArray<{ rotulo: string; linha: Record<string, unknown> }>,
+  ) {
+    const chavesDoEsquema = Object.keys(esquema.shape);
+    expect(chavesDoEsquema.length, `${nome}: shape não vazio`).toBeGreaterThan(0);
+
+    for (const { rotulo, linha: base } of bases) {
+      expect(Object.keys(base).sort(), `${nome} (${rotulo}): base cobre todas as chaves do shape`).toEqual(
+        [...chavesDoEsquema].sort(),
+      );
+      const baseZod = esquema.safeParse(base);
+      expect(baseZod.success, `${nome} (${rotulo}): base válida no Zod`).toBe(true);
+      expect(validador([base]), `${nome} (${rotulo}): base válida no validador rápido`).toEqual([mapper(baseZod.data!)]);
+
+      for (const campo of chavesDoEsquema) {
+        const semCampo = { ...base };
+        delete semCampo[campo];
+        const zodSemCampo = esquema.safeParse(semCampo);
+        const rapidoSemCampo = validador([semCampo]);
+        expect(rapidoSemCampo !== null, `${nome} (${rotulo}) sem ${campo}`).toBe(zodSemCampo.success);
+        expect(zodSemCampo.success, `${nome} (${rotulo}) exige ${campo}`).toBe(false);
+
+        for (const [rotuloValor, valor] of valoresCandidatos) {
+          const candidato = { ...base, [campo]: valor };
+          const zod = esquema.safeParse(candidato);
+          const rapido = validador([candidato]);
+          expect(rapido !== null, `${nome} (${rotulo}).${campo} = ${rotuloValor}`).toBe(zod.success);
+          if (zod.success) {
+            expect(rapido, `${nome} (${rotulo}).${campo} = ${rotuloValor} mapeamento`).toEqual([mapper(zod.data)]);
+          }
+        }
+      }
+    }
+  }
+
+  it('LinhaParlamentar: todas as chaves do shape têm paridade de cobertura, tipo, nulidade e enums', () => {
+    verificarParidadePorShape('LinhaParlamentar', LinhaParlamentar, parlamentaresDasLinhas, parlamentarDaLinha, [
+      { rotulo: 'padrão', linha: linhaParlamentarValida },
+    ]);
+
+    for (const casaValor of CASAS) {
+      const linha = { ...linhaParlamentarValida, casa: casaValor, id: `${casaValor}:${linhaParlamentarValida.id_casa}` };
+      expect(LinhaParlamentar.safeParse(linha).success, `Zod casa=${casaValor}`).toBe(true);
+      expect(parlamentaresDasLinhas([linha]), `rápido casa=${casaValor}`).toEqual([
+        parlamentarDaLinha(LinhaParlamentar.parse(linha)),
+      ]);
+    }
+  });
+
+  it('LinhaVotacao: todas as chaves do shape têm paridade de cobertura, tipo, nulidade e enums', () => {
+    verificarParidadePorShape('LinhaVotacao', LinhaVotacao, votacoesDasLinhas, votacaoDaLinha, [
+      { rotulo: 'nominal aberta', linha: linhaVotacaoValida },
+      { rotulo: 'simbólica', linha: { ...linhaVotacaoValida, nominal: false, secreta: false } },
+    ]);
+
+    for (const casaValor of CASAS) {
+      const linha = { ...linhaVotacaoValida, casa: casaValor, id: `${casaValor}:${linhaVotacaoValida.id_casa}` };
+      expect(LinhaVotacao.safeParse(linha).success, `Zod casa=${casaValor}`).toBe(true);
+      expect(votacoesDasLinhas([linha]), `rápido casa=${casaValor}`).toEqual([votacaoDaLinha(LinhaVotacao.parse(linha))]);
+    }
+
+    for (const resultadoValor of RESULTADOS) {
+      const linha = { ...linhaVotacaoValida, resultado: resultadoValor };
+      expect(LinhaVotacao.safeParse(linha).success, `Zod resultado=${resultadoValor}`).toBe(true);
+      expect(votacoesDasLinhas([linha]), `rápido resultado=${resultadoValor}`).toEqual([
+        votacaoDaLinha(LinhaVotacao.parse(linha)),
+      ]);
+    }
+  });
+
+  it('LinhaVoto: todas as chaves do shape têm paridade de cobertura, tipo, nulidade e enums', () => {
+    verificarParidadePorShape('LinhaVoto', LinhaVoto, votosDasLinhas, votoDaLinha, [
+      { rotulo: 'padrão', linha: linhaVotoValido },
+    ]);
+
+    for (const categoriaValor of CATEGORIAS_VOTO) {
+      const linha = { ...linhaVotoValido, categoria: categoriaValor };
+      expect(LinhaVoto.safeParse(linha).success, `Zod categoria=${categoriaValor}`).toBe(true);
+      expect(votosDasLinhas([linha]), `rápido categoria=${categoriaValor}`).toEqual([votoDaLinha(LinhaVoto.parse(linha))]);
     }
   });
 });
