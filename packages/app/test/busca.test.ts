@@ -1,3 +1,5 @@
+import { normalizarTexto as normalizarTextoDominio } from '@acompanhe/dominio';
+import { normalizarTexto as normalizarTextoClassificacao } from '@acompanhe/pipeline/classificacao';
 import { describe, expect, it } from 'vitest';
 import {
   buscarParlamentares,
@@ -20,6 +22,11 @@ describe('normalizar', () => {
   it('tira acentos, caixa e espaços sobrando', () => {
     expect(normalizar('  JOÃO   D’Ávila ')).toBe('joao d’avila');
     expect(normalizar('Conceição')).toBe('conceicao');
+  });
+
+  it('compartilha a mesma implementação normalizarTexto de @acompanhe/dominio e @acompanhe/pipeline/classificacao', () => {
+    expect(normalizar).toBe(normalizarTextoDominio);
+    expect(normalizar).toBe(normalizarTextoClassificacao);
   });
 });
 

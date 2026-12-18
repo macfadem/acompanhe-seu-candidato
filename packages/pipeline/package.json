@@ -31,6 +31,7 @@
     }
   },
   "scripts": {
+    "build:deps": "npm run build -w @acompanhe/dominio",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "votacoes": "tsx src/cli.ts",
@@ -43,12 +44,13 @@
     "vincular": "tsx src/vinculo-cli.ts"
   },
   "dependencies": {
+    "@acompanhe/dominio": "*",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

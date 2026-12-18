@@ -1,0 +1,27 @@
+{
+  "name": "@acompanhe/dominio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Regras puras de domínio compartilhadas entre navegador, app e pipeline: ciclo eleitoral federal, datas em Brasília, SQ_CANDIDATO e normalização de texto.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1302,3 +1302,339 @@ describe('regressão: projeção de colunas por consulta e fallback Zod em linha
     ).rejects.toThrow(/voto\[0\] fora do formato — valor_original/);
   });
 });
+
+describe('cache LRU limitado com SWR e coalescência em votosDo()', () => {
+  it('reutiliza votos em memória dentro da validade com zero requisições extras e isola projeções diferentes', async () => {
+    const base = coleta({
+      parlamentares: [parlamentar('camara:1', 'Ana'), parlamentar('camara:2', 'Bruno')],
+      votacoes: [
+        votacao('camara:10-1', '2026-10-01'),
+        votacao('camara:10-2', '2026-10-02'),
+      ],
+      votos: [
+        voto('camara:10-1', 'camara:1', { categoria: 'sim', valorOriginal: 'Sim', motivo: 'Motivo teste' }),
+        voto('camara:10-2', 'camara:1', { categoria: 'nao', valorOriginal: 'Não' }),
+        voto('camara:10-1', 'camara:2', { categoria: 'sim', valorOriginal: 'Sim' }),
+      ],
+    });
+    const rede = postgrestDeMentira(base);
+    let agora = 0;
+    const fonte = criarFonteDoSupabase(config, { fetch: rede.fetch, agora: () => agora, validadeEmMs: 1000 });
+    const arquivo = criarFonteDaColeta(lerColeta(base, 'sintetica'), { tipo: 'exemplo' });
+
+    // Primeira leitura de registrosDoParlamentar aquece a chave parlamentar:camara:1
+    const registros1 = await fonte.registrosDoParlamentar('camara:1');
+    expect(registros1).toEqual(await arquivo.registrosDoParlamentar('camara:1'));
+    const pedidosVotoApos1 = rede.pedidos.filter((p) => p.tabela === 'voto').length;
+    expect(pedidosVotoApos1).toBe(1);
+
+    // Chamadas repetidas dentro da validade (registrosDoParlamentar e votosDoParlamentar) fazem 0 requisições extras
+    agora = 999;
+    expect(await fonte.registrosDoParlamentar('camara:1')).toEqual(registros1);
+    expect(await fonte.votosDoParlamentar('camara:1')).toEqual(await arquivo.votosDoParlamentar('camara:1'));
+    expect(await fonte.votosDoParlamentar('camara:1', { limite: 1 })).toEqual(
+      await arquivo.votosDoParlamentar('camara:1', { limite: 1 }),
+    );
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1);
+
+    // Projeção resumida (2 colunas) usa chave própria parlamentar_resumo:camara:1 sem colidir com a projeção completa
+    const resumidos1 = await fonte.registrosResumidosDoParlamentar('camara:1');
+    expect(resumidos1).toEqual(await arquivo.registrosResumidosDoParlamentar('camara:1'));
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 1);
+    expect(await fonte.registrosResumidosDoParlamentar('camara:1')).toEqual(resumidos1);
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 1);
+    // Projeção completa continua intacta em cache com todos os campos (valorOriginal, motivo, partido, uf)
+    expect(await fonte.registrosDoParlamentar('camara:1')).toEqual(registros1);
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 1);
+
+    // buscarVotacao aquece votacao:camara:10-1 e reutiliza em chamadas subsequentes dentro da validade
+    const detalhe1 = await fonte.buscarVotacao('camara', '10-1');
+    expect(detalhe1).toEqual(await arquivo.buscarVotacao('camara', '10-1'));
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 2);
+
+    expect(await fonte.buscarVotacao('camara', '10-1')).toEqual(detalhe1);
+    expect(rede.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(pedidosVotoApos1 + 2);
+  });
+
+  it('coalesce 20 chamadas simultâneas a frio em uma única sequência de paginação (perfil, votação e /comparar)', async () => {
+    const votacoes = Array.from({ length: 2500 }, (_, i) => {
+      const dia = String((i % 28) + 1).padStart(2, '0');
+      const mes = String((Math.floor(i / 28) % 12) + 1).padStart(2, '0');
+      const ano = 2023 + Math.floor(i / (28 * 12));
+      return votacao(`camara:${String(i + 1).padStart(5, '0')}-1`, `${ano}-${mes}-${dia}`);
+    });
+    const deputados = Array.from({ length: 5 }, (_, i) => parlamentar(`camara:${i + 1}`, `Deputado ${i + 1}`));
+    const votos = deputados.flatMap((d) => votacoes.map((v) => voto(v.id, d.id)));
+    const base = coleta({ parlamentares: deputados, votacoes, votos });
+
+    // Cenário 1: 20 acessos simultâneos ao mesmo perfil (2.500 votos = 3 páginas, não 60)
+    const redePerfil = postgrestDeMentira(base);
+    const fontePerfil = criarFonteDoSupabase(config, { fetch: redePerfil.fetch });
+    const resultadosPerfil = await Promise.all(
+      Array.from({ length: 20 }, () => fontePerfil.registrosDoParlamentar('camara:1')),
+    );
+    expect(resultadosPerfil[0]).toHaveLength(2500);
+    for (const r of resultadosPerfil) expect(r).toEqual(resultadosPerfil[0]);
+    expect(redePerfil.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(3);
+
+    // 10 acessos quentes adicionais ao mesmo perfil mantêm o total em 3 requisições
+    for (let i = 0; i < 10; i++) {
+      expect(await fontePerfil.registrosDoParlamentar('camara:1')).toEqual(resultadosPerfil[0]);
+    }
+    expect(redePerfil.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(3);
+
+    // Cenário 2: 20 acessos simultâneos a uma votação nominal (1 requisição, não 20)
+    const redeVotacao = postgrestDeMentira(base);
+    const fonteVotacao = criarFonteDoSupabase(config, { fetch: redeVotacao.fetch });
+    const resultadosVotacao = await Promise.all(
+      Array.from({ length: 20 }, () => fonteVotacao.buscarVotacao('camara', '00001-1')),
+    );
+    expect(resultadosVotacao[0]?.votos).toHaveLength(5);
+    for (const r of resultadosVotacao) expect(r).toEqual(resultadosVotacao[0]);
+    expect(redeVotacao.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(1);
+
+    // Cenário 3: 20 acessos simultâneos a /comparar com 5 deputados (15 páginas, não 300)
+    const redeComparar = postgrestDeMentira(base);
+    const fonteComparar = criarFonteDoSupabase(config, { fetch: redeComparar.fetch });
+    await Promise.all(
+      Array.from({ length: 20 }, () =>
+        Promise.all(deputados.map((d) => fonteComparar.registrosResumidosDoParlamentar(d.id))),
+      ),
+    );
+    expect(redeComparar.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(15);
+  });
+
+  it('devolve votos expirados sem bloquear, deduplica refresh em segundo plano e serve dados atualizados após concluir', async () => {
+    const p1 = parlamentar('camara:1', 'Ana');
+    const v1 = votacao('camara:10-1', '2026-10-01');
+    const baseV1 = coleta({
+      parlamentares: [p1],
+      votacoes: [v1],
+      votos: [voto('camara:10-1', 'camara:1', { categoria: 'sim', valorOriginal: 'Sim' })],
+    });
+    const baseV2 = coleta({
+      parlamentares: [p1],
+      votacoes: [v1],
+      votos: [voto('camara:10-1', 'camara:1', { categoria: 'nao', valorOriginal: 'Não' })],
+    });
+
+    const redeV1 = postgrestDeMentira(baseV1);
+    const redeV2 = postgrestDeMentira(baseV2);
+    let versao = 1;
+    let agora = 0;
+    let liberarRefresh!: () => void;
+    const refreshPendente = new Promise<void>((resolve) => {
+      liberarRefresh = resolve;
+    });
+    const pendentes: Array<Promise<void>> = [];
+
+    const fetchControlado = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+      if (versao === 2 && tabela === 'voto') await refreshPendente;
+      return versao === 1 ? redeV1.fetch(entrada, init) : redeV2.fetch(entrada, init);
+    }) as typeof fetch;
+
+    const fonte = criarFonteDoSupabase(config, {
+      fetch: fetchControlado,
+      agora: () => agora,
+      validadeEmMs: 1000,
+      agendarEmSegundoPlano: (tarefa) => {
+        pendentes.push(tarefa());
+      },
+    });
+
+    // Carga inicial: voto "sim"
+    const inicial = await fonte.votosDoParlamentar('camara:1');
+    expect(inicial.itens[0]?.voto.categoria).toBe('sim');
+
+    // Expira TTL: 10 chamadas simultâneas voltam imediatamente com "sim" e agendam apenas 1 refresh de votos
+    // (nota: dados() também agenda 1 refresh de parlamentar/votacao, então drenamos ambos ao liberar)
+    versao = 2;
+    agora = 1001;
+    const duranteRefresh = await Promise.all(
+      Array.from({ length: 10 }, () => fonte.votosDoParlamentar('camara:1')),
+    );
+    for (const r of duranteRefresh) expect(r.itens[0]?.voto.categoria).toBe('sim');
+    expect(redeV2.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(0);
+
+    liberarRefresh();
+    await Promise.all(pendentes.splice(0));
+    expect(redeV2.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(1);
+
+    // Próxima chamada já enxerga o voto atualizado "nao" sem novo fetch
+    const atualizado = await fonte.votosDoParlamentar('camara:1');
+    expect(atualizado.itens[0]?.voto.categoria).toBe('nao');
+    expect(redeV2.pedidos.filter((p) => p.tabela === 'voto')).toHaveLength(1);
+  });
+
+  it('preserva último voto válido e aplica espera exponencial em falhas 503 em segundo plano sem rejeições não tratadas', async () => {
+    const base = coleta({
+      parlamentares: [parlamentar('camara:1', 'Ana')],
+      votacoes: [votacao('camara:10-1', '2026-10-01')],
+      votos: [voto('camara:10-1', 'camara:1', { categoria: 'sim', valorOriginal: 'Sim' })],
+    });
+    const rede = postgrestDeMentira(base);
+    let agora = 0;
+    const pendentes: Array<Promise<void>> = [];
+    const rejeicoesNaoTratadas: unknown[] = [];
+    const aoRejeitar = (motivo: unknown) => {
+      rejeicoesNaoTratadas.push(motivo);
+    };
+    process.on('unhandledRejection', aoRejeitar);
+
+    try {
+      const fonte = criarFonteDoSupabase(config, {
+        fetch: rede.fetch,
+        agora: () => agora,
+        validadeEmMs: 1000,
+        esperaAposFalhaEmMs: 30_000,
+        maxEsperaAposFalhaEmMs: 100_000,
+        agendarEmSegundoPlano: (tarefa) => {
+          pendentes.push(tarefa());
+        },
+      });
+
+      const drenar = async () => {
+        await Promise.all(pendentes.splice(0));
+      };
+      const pedidosDeVoto = () => rede.pedidos.filter((p) => p.tabela === 'voto').length;
+
+      const antes = await fonte.votosDoParlamentar('camara:1');
+      expect(pedidosDeVoto()).toBe(1);
+
+      // Falha 1 em t = 2_000 → cooldown de 30_000 ms (até t = 32_000)
+      rede.estado.falhar = 503;
+      agora = 2_000;
+      expect(await fonte.votosDoParlamentar('camara:1')).toEqual(antes);
+      await drenar();
+      expect(pedidosDeVoto()).toBe(2);
+
+      // Dentro da janela de 30_000 ms (t = 31_999): zero chamadas de voto
+      agora = 31_999;
+      expect(await fonte.votosDoParlamentar('camara:1')).toEqual(antes);
+      await drenar();
+      expect(pedidosDeVoto()).toBe(2);
+
+      // Falha 2 em t = 32_000 → cooldown dobra para 60_000 ms (até t = 92_000)
+      agora = 32_000;
+      expect(await fonte.votosDoParlamentar('camara:1')).toEqual(antes);
+      await drenar();
+      expect(pedidosDeVoto()).toBe(3);
+
+      // Dentro da janela de 60_000 ms (t = 91_999): zero chamadas de voto
+      agora = 91_999;
+      expect(await fonte.votosDoParlamentar('camara:1')).toEqual(antes);
+      await drenar();
+      expect(pedidosDeVoto()).toBe(3);
+
+      // Falha 3 em t = 92_000 → limitado ao teto de 100_000 ms (até t = 192_000)
+      agora = 92_000;
+      expect(await fonte.votosDoParlamentar('camara:1')).toEqual(antes);
+      await drenar();
+      expect(pedidosDeVoto()).toBe(4);
+
+      agora = 191_999;
+      expect(await fonte.votosDoParlamentar('camara:1')).toEqual(antes);
+      await drenar();
+      expect(pedidosDeVoto()).toBe(4);
+
+      // Sucesso em t = 192_000 → zera backoff
+      rede.estado.falhar = null;
+      agora = 192_000;
+      expect(await fonte.votosDoParlamentar('camara:1')).toEqual(antes);
+      await drenar();
+      expect(pedidosDeVoto()).toBe(5);
+
+      // Nova falha após TTL expirar volta ao atraso base de 30_000 ms
+      rede.estado.falhar = 503;
+      agora = 193_500;
+      expect(await fonte.votosDoParlamentar('camara:1')).toEqual(antes);
+      await drenar();
+      expect(pedidosDeVoto()).toBe(6);
+
+      agora = 223_499;
+      expect(await fonte.votosDoParlamentar('camara:1')).toEqual(antes);
+      await drenar();
+      expect(pedidosDeVoto()).toBe(6);
+
+      agora = 223_500;
+      expect(await fonte.votosDoParlamentar('camara:1')).toEqual(antes);
+      await drenar();
+      expect(pedidosDeVoto()).toBe(7);
+
+      expect(rejeicoesNaoTratadas).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', aoRejeitar);
+    }
+  });
+
+  it('não guarda falhas a frio no cache e permite nova tentativa imediata', async () => {
+    const base = coleta({
+      parlamentares: [parlamentar('camara:1', 'Ana')],
+      votacoes: [votacao('camara:10-1', '2026-10-01')],
+      votos: [voto('camara:10-1', 'camara:1', { categoria: 'sim', valorOriginal: 'Sim' })],
+    });
+    const rede = postgrestDeMentira(base);
+    let falharVoto = true;
+    const fonte = criarFonteDoSupabase(config, {
+      fetch: (async (entrada: string | URL | Request, init?: RequestInit) => {
+        const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+        if (tabela === 'voto' && falharVoto) return new Response(JSON.stringify({}), { status: 503 });
+        return rede.fetch(entrada, init);
+      }) as typeof fetch,
+    });
+
+    // Primeira chamada falha a frio
+    await expect(fonte.votosDoParlamentar('camara:1')).rejects.toThrow(/HTTP 503/);
+
+    // Recuperação imediata: não ficou envenenado no cache
+    falharVoto = false;
+    const resultado = await fonte.votosDoParlamentar('camara:1');
+    expect(resultado.total).toBe(1);
+    expect(resultado.itens[0]?.voto.categoria).toBe('sim');
+  });
+
+  it('remove a entrada menos recentemente usada (LRU) quando excede maxEntradasDeVotos e valida o limite', async () => {
+    expect(() => criarFonteDoSupabase(config, { maxEntradasDeVotos: 0 })).toThrow(RangeError);
+    expect(() => criarFonteDoSupabase(config, { maxEntradasDeVotos: -5 })).toThrow(RangeError);
+    expect(() => criarFonteDoSupabase(config, { maxEntradasDeVotos: 1.5 })).toThrow(RangeError);
+
+    const base = coleta({
+      parlamentares: [
+        parlamentar('camara:1', 'Ana'),
+        parlamentar('camara:2', 'Bruno'),
+        parlamentar('camara:3', 'Carlos'),
+      ],
+      votacoes: [votacao('camara:10-1', '2026-10-01')],
+      votos: [
+        voto('camara:10-1', 'camara:1'),
+        voto('camara:10-1', 'camara:2'),
+        voto('camara:10-1', 'camara:3'),
+      ],
+    });
+    const rede = postgrestDeMentira(base);
+    const fonte = criarFonteDoSupabase(config, { fetch: rede.fetch, maxEntradasDeVotos: 2 });
+    const pedidosDeVoto = () => rede.pedidos.filter((p) => p.tabela === 'voto').length;
+
+    // Carrega A e B (cache: [A, B])
+    await fonte.votosDoParlamentar('camara:1');
+    await fonte.votosDoParlamentar('camara:2');
+    expect(pedidosDeVoto()).toBe(2);
+
+    // Acessa A novamente: hit promove A para mais recente (cache: [B, A])
+    await fonte.votosDoParlamentar('camara:1');
+    expect(pedidosDeVoto()).toBe(2);
+
+    // Carrega C: excede 2 entradas, remove B (LRU) -> cache: [A, C]
+    await fonte.votosDoParlamentar('camara:3');
+    expect(pedidosDeVoto()).toBe(3);
+
+    // A continua em cache (0 requisições)
+    await fonte.votosDoParlamentar('camara:1');
+    expect(pedidosDeVoto()).toBe(3);
+
+    // B foi removido e precisa ser consultado novamente (+1 requisição)
+    await fonte.votosDoParlamentar('camara:2');
+    expect(pedidosDeVoto()).toBe(4);
+  });
+});

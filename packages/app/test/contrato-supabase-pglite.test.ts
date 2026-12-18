@@ -2,7 +2,7 @@
 import { type PGlite, types } from '@electric-sql/pglite';
 import { COLUNAS, paraLinhasBanco } from '@acompanhe/pipeline/linhas';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bancoEmMemoria } from '../../pipeline/test/banco-apoio';
+import { bancoEmMemoria } from './pglite-apoio';
 import { criarFonteDaColeta, lerColeta } from '../src/fontes/coleta';
 import { coletaDeExemplo } from '../src/fontes/exemplo';
 import { criarFonteDoSupabase } from '../src/fontes/supabase';

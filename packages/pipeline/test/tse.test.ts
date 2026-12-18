@@ -160,6 +160,25 @@ describe('candidatos do TSE (guiado pelo cabeçalho)', () => {
     expect(candidatos[0]?.situacaoTotalizacao).toBe('NOVA SITUAÇÃO'); // guarda o texto oficial
   });
 
+  it('rejeita SQ_CANDIDATO com mais de 20 dígitos tanto na leitura do CSV quanto no schema ArquivoCandidatos', () => {
+    const linhas = [...linhasCsv(texto)];
+    const cab = linhas[0]!;
+    const longa = [...linhas[1]!];
+    longa[cab.indexOf('SQ_CANDIDATO')] = '9'.repeat(21);
+    const { candidatos, avisos } = lerCandidatos(serializar([cab, longa]));
+    expect(candidatos).toHaveLength(0);
+    expect(avisos.map((a) => a.tipo)).toEqual(['linha_invalida', 'nenhum_candidato']);
+    expect(avisos[0]?.detalhe).toContain('SQ_CANDIDATO');
+
+    const base = lerCandidatos(texto);
+    expect(
+      ArquivoCandidatos.safeParse({
+        ano: 2026,
+        candidatos: [{ ...base.candidatos[0]!, sqCandidato: '9'.repeat(21) }],
+      }).success,
+    ).toBe(false);
+  });
+
   it('limita avisos detalhados a 5 por tipo e registra a contagem exata do excedente', () => {
     const linhas = [...linhasCsv(texto)];
     const cab = linhas[0] ?? [];
@@ -319,6 +338,65 @@ describe('gravação dos candidatos (Postgres em memória com as migrações)', 
     expect(await gravarCandidatos(db, antigos)).toEqual({ novos: 0, atualizados: 0, mantidos: 7 });
     expect(await contar(db, 'candidato_tse', "situacao_totalizacao = 'ELEITO POR QP'")).toBe(1);
     expect(await contar(db, 'candidato_tse', 'situacao_totalizacao is null')).toBe(1);
+  });
+
+  it('arquivo mais novo atualiza todas as 11 colunas mutáveis e preserva foto_url', async () => {
+    const { candidatos } = lerCandidatos(texto);
+    const original = candidatos[0]!;
+    const fotoUrl = 'https://example.invalid/fotos/130000000001.jpg';
+    await db.query('update public.candidato_tse set foto_url = $1 where sq_candidato = $2', [fotoUrl, original.sqCandidato]);
+
+    const atualizado = {
+      sqCandidato: original.sqCandidato,
+      ano: 2030,
+      cargo: 'senador' as const,
+      uf: 'SP',
+      numero: 555,
+      nomeUrna: 'ANA ATUALIZADA',
+      nomeCivil: 'ANA SOCIAL ATUALIZADA',
+      partido: 'PXB',
+      federacao: 'FED Z',
+      cdSituacaoTotalizacao: 1,
+      situacaoTotalizacao: 'ELEITO',
+      geradoEmTse: '2026-10-08T14:30:00',
+    };
+
+    expect(await gravarCandidatos(db, [atualizado])).toEqual({ novos: 0, atualizados: 1, mantidos: 0 });
+
+    const { rows } = await db.query(
+      `select
+        sq_candidato,
+        ano,
+        cargo,
+        uf,
+        numero,
+        nome_urna,
+        nome_civil,
+        partido,
+        federacao,
+        cd_situacao_totalizacao,
+        situacao_totalizacao,
+        to_char(gerado_em_tse, 'YYYY-MM-DD"T"HH24:MI:SS') as gerado_em_tse,
+        foto_url
+      from public.candidato_tse
+      where sq_candidato = $1`,
+      [original.sqCandidato],
+    );
+    expect(rows[0]).toEqual({
+      sq_candidato: original.sqCandidato,
+      ano: 2030,
+      cargo: 'senador',
+      uf: 'SP',
+      numero: 555,
+      nome_urna: 'ANA ATUALIZADA',
+      nome_civil: 'ANA SOCIAL ATUALIZADA',
+      partido: 'PXB',
+      federacao: 'FED Z',
+      cd_situacao_totalizacao: 1,
+      situacao_totalizacao: 'ELEITO',
+      gerado_em_tse: '2026-10-08T14:30:00',
+      foto_url: fotoUrl,
+    });
   });
 
   it('visitante anônimo lê, mas não escreve', async () => {
