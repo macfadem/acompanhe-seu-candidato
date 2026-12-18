@@ -3,25 +3,31 @@
  * no aparelho dela. Guarda apenas o código do candidato no TSE (SQ_CANDIDATO); nome,
  * foto e partido vêm dos dados públicos.
  */
+import {
+  eleicaoAtual,
+  eleicaoFederalValida,
+  PRIMEIRA_ELEICAO,
+  regrasEleicao,
+  SQ_CANDIDATO_REGEX,
+  ULTIMA_ELEICAO,
+  validarAnoEleicao,
+} from '@acompanhe/dominio';
 import { z } from 'zod';
 
-export const PRIMEIRA_ELEICAO = 2018;
-export const ULTIMA_ELEICAO = 2100;
-export const ELEICAO = 2026;
+export { eleicaoAtual, PRIMEIRA_ELEICAO, ULTIMA_ELEICAO };
+
+/** @deprecated Use `eleicaoAtual()` para derivar o ciclo eleitoral ativo dinamicamente. */
+export const ELEICAO = eleicaoAtual();
 
 /** True se o ano corresponde a uma eleição federal (ciclo de 4 anos a partir de 2018). */
-export function eleicaoValida(ano: number): boolean {
-  return Number.isInteger(ano) && ano >= PRIMEIRA_ELEICAO && ano <= ULTIMA_ELEICAO && (ano - PRIMEIRA_ELEICAO) % 4 === 0;
-}
+export const eleicaoValida = eleicaoFederalValida;
 
 /** Quantos candidatos cabem por cargo na eleição federal (1 deputado federal; 2 senadores em 2018/2026/…, 1 em 2022/2030/…). */
 export function limitesDaEleicao(ano: number): { readonly deputado_federal: 1; readonly senador: 1 | 2 } {
-  if (!eleicaoValida(ano)) {
-    throw new Error(`Ano de eleição federal inválido: ${ano}`);
-  }
+  const { senadoresPorEleitor } = regrasEleicao(ano);
   return {
     deputado_federal: 1,
-    senador: (ano - PRIMEIRA_ELEICAO) % 8 === 0 ? 2 : 1,
+    senador: senadoresPorEleitor,
   };
 }
 
@@ -31,7 +37,7 @@ export function maxItensDaEleicao(ano: number): number {
   return limites.deputado_federal + limites.senador;
 }
 
-/** Limites do ciclo padrão (2026: um deputado federal e dois senadores). */
+/** Limites do ciclo ativo no momento da carga do módulo. */
 export const LIMITES = limitesDaEleicao(ELEICAO);
 export type Cargo = keyof typeof LIMITES;
 const CARGOS = Object.keys(LIMITES) as [Cargo, ...Cargo[]];
@@ -39,7 +45,7 @@ const CARGOS = Object.keys(LIMITES) as [Cargo, ...Cargo[]];
 export const ItemSchema = z.object({
   cargo: z.enum(CARGOS),
   /** SQ_CANDIDATO do TSE. */
-  sq: z.string().regex(/^\d{1,20}$/, 'código de candidato inválido'),
+  sq: z.string().regex(SQ_CANDIDATO_REGEX, 'código de candidato inválido'),
 });
 export type Item = z.infer<typeof ItemSchema>;
 
@@ -72,10 +78,8 @@ export type Resultado<T> = { ok: true; valor: T } | { ok: false; erro: string };
 export const sucesso = <T>(valor: T): Resultado<T> => ({ ok: true, valor });
 export const falha = <T>(erro: string): Resultado<T> => ({ ok: false, erro });
 
-export function novaColinha(uf: string | null = null, eleicao: number = ELEICAO): Colinha {
-  if (!eleicaoValida(eleicao)) {
-    throw new Error(`Ano de eleição federal inválido: ${eleicao}`);
-  }
+export function novaColinha(uf: string | null = null, eleicao: number = eleicaoAtual()): Colinha {
+  validarAnoEleicao(eleicao);
   return { v: 1, eleicao, uf, itens: [] };
 }
 

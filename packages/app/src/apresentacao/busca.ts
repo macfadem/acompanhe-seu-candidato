@@ -1,15 +1,9 @@
+import { normalizarTexto } from '@acompanhe/dominio';
 import type { Parlamentar } from '@acompanhe/pipeline/tipos';
 import { UFS } from './ufs';
 
 /** "João  D'Ávila" → "joao d'avila": sem acento, minúsculas, espaços simples. */
-export function normalizar(texto: string): string {
-  return texto
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+export const normalizar = normalizarTexto;
 
 export const MINIMO_DA_BUSCA = 2;
 export const ERRO_MINIMO_DA_BUSCA = `Digite pelo menos ${MINIMO_DA_BUSCA} caracteres para buscar.`;

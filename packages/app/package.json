@@ -9,7 +9,7 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build:deps": "npm run build -w @acompanhe/pipeline",
+    "build:deps": "npm run build -w @acompanhe/dominio && npm run build -w @acompanhe/pipeline",
     "predev": "npm run build:deps",
     "dev": "next dev",
     "dev:only": "next dev",
@@ -26,6 +26,7 @@
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
+    "@acompanhe/dominio": "*",
     "@acompanhe/pipeline": "*",
     "@fontsource-variable/archivo": "^5.3.0",
     "next": "^16.5.1",

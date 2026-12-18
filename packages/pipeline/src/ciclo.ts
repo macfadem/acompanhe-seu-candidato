@@ -7,73 +7,42 @@
  * - Legislaturas da Câmara dos Deputados iniciam em 1º de fevereiro do ano seguinte à eleição
  *   (57ª: 2023-02-01 a 2027-01-31; 58ª: 2027-02-01 a 2031-01-31…).
  */
-import { hojeEmBrasilia, validarData } from './datas.js';
+import {
+  DEPUTADOS_FEDERAIS,
+  eleicaoAtual,
+  eleicaoFederalValida,
+  hojeEmBrasilia,
+  PRIMEIRA_ELEICAO,
+  type RegrasEleicao,
+  regrasEleicao,
+  type RenovacaoSenado,
+  UFS_BRASIL,
+  ULTIMA_ELEICAO,
+  validarAnoEleicao,
+  validarData,
+} from '@acompanhe/dominio';
 
-export const PRIMEIRA_ELEICAO = 2018;
-export const ULTIMA_ELEICAO = 2100;
-export const DEPUTADOS_FEDERAIS = 513;
-export const UFS_BRASIL = 27;
+export {
+  DEPUTADOS_FEDERAIS,
+  eleicaoAtual,
+  eleicaoFederalValida,
+  PRIMEIRA_ELEICAO,
+  type RegrasEleicao,
+  regrasEleicao,
+  type RenovacaoSenado,
+  UFS_BRASIL,
+  ULTIMA_ELEICAO,
+  validarAnoEleicao,
+};
 
 /** A 57ª legislatura tomou posse em 01/02/2023. */
 const LEGISLATURA_REFERENCIA = 57;
 const ANO_POSSE_REFERENCIA = 2023;
 
-export type RenovacaoSenado = 'dois_tercos' | 'um_terco';
-
-export interface RegrasEleicao {
-  ano: number;
-  renovacaoSenado: RenovacaoSenado;
-  senadoresPorEleitor: 1 | 2;
-  eleitosEsperados: {
-    deputado_federal: typeof DEPUTADOS_FEDERAIS;
-    senador: 27 | 54;
-  };
-}
-
-/** True se o ano corresponde a uma eleição federal (ciclo de 4 anos de 2018 a 2100). */
-export function eleicaoFederalValida(ano: number): boolean {
-  return Number.isInteger(ano) && ano >= PRIMEIRA_ELEICAO && ano <= ULTIMA_ELEICAO && (ano - PRIMEIRA_ELEICAO) % 4 === 0;
-}
-
-/** Valida o ano de eleição federal ou lança erro claro (rejeita anos municipais como 2028). */
-export function validarAnoEleicao(ano: number): number {
-  if (!eleicaoFederalValida(ano)) {
-    throw new Error(
-      `Ano de eleição federal inválido: ${ano} (use anos de eleição federal a cada 4 anos a partir de ${PRIMEIRA_ELEICAO}, ex.: 2026, 2030)`,
-    );
-  }
-  return ano;
-}
-
-/** Ano da eleição federal do ciclo em curso para a data em Brasília (AAAA-MM-DD). */
-export function eleicaoAtual(data: string = hojeEmBrasilia()): number {
-  validarData(data);
-  const anoCalendario = Number(data.slice(0, 4));
-  const anoEleicao = PRIMEIRA_ELEICAO + Math.floor((anoCalendario - PRIMEIRA_ELEICAO) / 4) * 4;
-  return validarAnoEleicao(anoEleicao);
-}
-
 /** Data-limite do cron diário pós-posse para uma eleição federal (`<ano + 1>-02-15`). */
 export function dataCorteCronEleicao(ano: number): string {
   validarAnoEleicao(ano);
   return `${ano + 1}-02-15`;
-}
-
-/** Regras de renovação do Senado e vagas esperadas para um ano de eleição federal. */
-export function regrasEleicao(ano: number): RegrasEleicao {
-  validarAnoEleicao(ano);
-  const doisTercos = (ano - PRIMEIRA_ELEICAO) % 8 === 0;
-  const senadoresPorEleitor: 1 | 2 = doisTercos ? 2 : 1;
-  const senador: 27 | 54 = doisTercos ? 54 : 27;
-  return {
-    ano,
-    renovacaoSenado: doisTercos ? 'dois_tercos' : 'um_terco',
-    senadoresPorEleitor,
-    eleitosEsperados: {
-      deputado_federal: DEPUTADOS_FEDERAIS,
-      senador,
-    },
-  };
 }
 
 /**

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type ArmazenamentoSimples,
   apagar,
@@ -86,8 +86,23 @@ describe('montar a colinha', () => {
 
   it('recusa código e UF inválidos', () => {
     expect(escolher(novaColinha(), { cargo: 'senador', sq: '12a' }).ok).toBe(false);
+    expect(escolher(novaColinha(), { cargo: 'senador', sq: '9'.repeat(21) }).ok).toBe(false);
+    expect(escolher(novaColinha(), { cargo: 'senador', sq: '9'.repeat(20) }).ok).toBe(true);
     expect(definirUf(novaColinha(), 'Minas').ok).toBe(false);
     expect(definirUf(novaColinha(), 'MG').ok).toBe(true);
+  });
+
+  describe('resolução dinâmica do ciclo padrão via eleicaoAtual()', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('deriva 2030 automaticamente em novaColinha() e nomeArquivo() quando o relógio avança para o ciclo de 2030', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2030-08-15T15:00:00Z'));
+      expect(novaColinha().eleicao).toBe(2030);
+      expect(nomeArquivo()).toBe('minha-colinha-2030.json');
+    });
   });
 
   it('regras por ciclo: 2026 permite 2 senadores (máx. 3 itens); 2030 permite 1 senador (máx. 2 itens)', () => {

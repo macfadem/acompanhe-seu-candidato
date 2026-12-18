@@ -10,6 +10,7 @@
  *
  * Fonte: TSE — Portal de Dados Abertos (CC-BY).
  */
+import { SQ_CANDIDATO_REGEX, sqCandidatoValido } from '@acompanhe/dominio';
 import { z } from 'zod';
 import { validarAnoEleicao } from '../ciclo.js';
 import { celulaMarkdown, escaparMarkdown } from '../github.js';
@@ -88,7 +89,7 @@ export const ArquivoCandidatos = z.object({
   candidatos: z.array(
     z
       .object({
-        sqCandidato: z.string().regex(/^\d+$/),
+        sqCandidato: z.string().regex(SQ_CANDIDATO_REGEX),
         ano: z.number().int().min(2018).max(2100),
         cargo: z.enum(['deputado_federal', 'senador']),
         uf: z.string().regex(/^[A-Z]{2}$/),
@@ -199,7 +200,7 @@ export function lerCandidatos(texto: string, ano = 2026): LeituraCandidatos {
     const nomeCivil = (iNomeSocial >= 0 ? nulo(campos[iNomeSocial] ?? '') : null) ?? v('NM_CANDIDATO');
     const partido = v('SG_PARTIDO');
     const problemas = [
-      !/^\d+$/.test(sq) && 'SQ_CANDIDATO',
+      !sqCandidatoValido(sq) && 'SQ_CANDIDATO',
       !(Number.isInteger(numero) && numero > 0) && 'NR_CANDIDATO',
       !/^[A-Z]{2}$/.test(uf) && 'SG_UF',
       !geradoEmTse && 'DT_GERACAO/HH_GERACAO',
