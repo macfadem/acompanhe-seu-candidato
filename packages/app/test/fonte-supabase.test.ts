@@ -1,5 +1,5 @@
 import { ErroRespostaGrande } from '@acompanhe/pipeline/http';
-import { paraLinhasBanco } from '@acompanhe/pipeline/linhas';
+import { LinhaVotacao, paraLinhasBanco, votacaoDaLinha, votacoesDasLinhas } from '@acompanhe/pipeline/linhas';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('@acompanhe/pipeline/classificacao', async (importOriginal) => {
   const original = await importOriginal<typeof import('@acompanhe/pipeline/classificacao')>();
@@ -16,7 +16,7 @@ import { votosRecentesDosRegistros } from '../src/apresentacao/registros';
 import { criarFonteDaColeta, LIMITE_PADRAO, lerColeta } from '../src/fontes/coleta';
 import { fonteDeDados } from '../src/fontes/escolher';
 import { coletaDeExemplo } from '../src/fontes/exemplo';
-import { configuracaoDoSupabase, criarFonteDoSupabase } from '../src/fontes/supabase';
+import { configuracaoDoSupabase, criarFonteDoSupabase, linhaVotacao, opcoesValidacaoVotacao } from '../src/fontes/supabase';
 import { coleta, parlamentar, votacao, voto } from './apoio';
 
 const URL_DO_PROJETO = 'https://abc123.supabase.co';
@@ -377,24 +377,58 @@ describe('fonte do Supabase: memória e falhas', () => {
     }
   });
 
-  it('continua atualizando em memória se agendarEmSegundoPlano lançar erro fora de requisição', async () => {
-    const rede = postgrestDeMentira();
-    let agora = 0;
-    const fonte = criarFonteDoSupabase(config, {
-      fetch: rede.fetch,
-      agora: () => agora,
-      validadeEmMs: 1000,
-      agendarEmSegundoPlano: () => {
-        throw new Error('outside request scope');
-      },
-    });
+  it('continua atualizando em memória se agendarEmSegundoPlano lançar erro fora de requisição sem registrar console.error', async () => {
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const rede = postgrestDeMentira();
+      let agora = 0;
+      const fonte = criarFonteDoSupabase(config, {
+        fetch: rede.fetch,
+        agora: () => agora,
+        validadeEmMs: 1000,
+        agendarEmSegundoPlano: () => {
+          throw new Error('outside request scope');
+        },
+      });
 
-    const antes = await fonte.listarParlamentares();
-    const primeiros = rede.pedidos.length;
-    agora = 1001;
-    expect(await fonte.listarParlamentares()).toEqual(antes);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(rede.pedidos.length).toBe(primeiros * 2);
+      const antes = await fonte.listarParlamentares();
+      const primeiros = rede.pedidos.length;
+      agora = 1001;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(rede.pedidos.length).toBe(primeiros * 2);
+      expect(erroConsole).not.toHaveBeenCalled();
+    } finally {
+      erroConsole.mockRestore();
+    }
+  });
+
+  it('registra console.error quando agendarEmSegundoPlano lança erro inesperado e mantém a atualização em memória', async () => {
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const falha = new Error('agendador indisponível');
+    try {
+      const rede = postgrestDeMentira();
+      let agora = 0;
+      const fonte = criarFonteDoSupabase(config, {
+        fetch: rede.fetch,
+        agora: () => agora,
+        validadeEmMs: 1000,
+        agendarEmSegundoPlano: () => {
+          throw falha;
+        },
+      });
+
+      const antes = await fonte.listarParlamentares();
+      const primeiros = rede.pedidos.length;
+      agora = 1001;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(rede.pedidos.length).toBe(primeiros * 2);
+      expect(erroConsole).toHaveBeenCalledTimes(1);
+      expect(erroConsole.mock.calls[0]?.[1]).toBe(falha);
+    } finally {
+      erroConsole.mockRestore();
+    }
   });
 
   it('se a atualização falha, segue com os dados que já tinha', async () => {
@@ -674,6 +708,85 @@ describe('fonte do Supabase: memória e falhas', () => {
     await expect(
       comTabelas([parlamentarValido], [votacaoValida], [{ ...votoValido, uf: 'mg' }]).votosDoParlamentar('camara:1'),
     ).rejects.toThrow(/voto\[0\] fora do formato — uf: UF deve ter 2 letras maiúsculas/);
+  });
+
+  it('paridade de linhaVotacao.safeExtend: todo campo sobrescrito rejeita inválidos no caminho rápido e no Zod', async () => {
+    const camposEstendidos = Object.keys(linhaVotacao.shape).filter(
+      (campo) =>
+        linhaVotacao.shape[campo as keyof typeof linhaVotacao.shape] !==
+        LinhaVotacao.shape[campo as keyof typeof LinhaVotacao.shape],
+    );
+
+    const invalidosPorCampoEstendido: Record<string, readonly unknown[]> = {
+      proposicao_url: ['javascript:alert(1)', 'ftp://exemplo.gov.br', 'https://[invalido'],
+      url_fonte: ['javascript:alert(1)', 'ftp://exemplo.gov.br', 'https://[invalido'],
+    };
+
+    expect(camposEstendidos.sort()).toEqual(Object.keys(invalidosPorCampoEstendido).sort());
+
+    const parlamentarValido = {
+      id: 'camara:1',
+      casa: 'camara',
+      id_casa: '1',
+      nome: 'Ana',
+      partido: 'PEX',
+      uf: 'MG',
+      referencia_data: '2026-10-28',
+    };
+    const votacaoValida = {
+      id: 'camara:10-1',
+      casa: 'camara',
+      id_casa: '10-1',
+      data: '2026-10-28',
+      data_hora: '2026-10-28T15:00:00',
+      orgao: 'PLEN',
+      descricao: 'Aprovado o PL 1.',
+      resultado: 'aprovada',
+      secreta: false,
+      nominal: true,
+      proposicao_sigla: 'PL',
+      proposicao_numero: '1',
+      proposicao_ano: 2026,
+      proposicao_ementa: 'Teste.',
+      proposicao_id_casa: '1',
+      proposicao_url: 'https://dadosabertos.camara.leg.br/proposicoes/1',
+      placar_sim: 10,
+      placar_nao: 5,
+      placar_abstencao: 0,
+      url_fonte: 'https://dadosabertos.camara.leg.br/votacoes/10-1',
+      url_api: 'https://dadosabertos.camara.leg.br/api/v2/votacoes/10-1',
+    };
+
+    expect(votacoesDasLinhas([votacaoValida], opcoesValidacaoVotacao)).toEqual([
+      votacaoDaLinha(linhaVotacao.parse(votacaoValida)),
+    ]);
+
+    for (const campo of camposEstendidos) {
+      const invalidos = invalidosPorCampoEstendido[campo] ?? [];
+      expect(invalidos.length, `casos inválidos para ${campo}`).toBeGreaterThan(0);
+
+      for (const valorInvalido of invalidos) {
+        const linhaInvalida = { ...votacaoValida, [campo]: valorInvalido };
+        expect(LinhaVotacao.safeParse(linhaInvalida).success, `base aceita ${campo}=${String(valorInvalido)}`).toBe(true);
+        expect(linhaVotacao.safeParse(linhaInvalida).success, `Zod estendido rejeita ${campo}=${String(valorInvalido)}`).toBe(
+          false,
+        );
+        expect(
+          votacoesDasLinhas([linhaInvalida], opcoesValidacaoVotacao),
+          `caminho rápido rejeita ${campo}=${String(valorInvalido)}`,
+        ).toBeNull();
+
+        const fetchMock = (async (entrada: string | URL | Request) => {
+          const tabela = new URL(String(entrada)).pathname.replace('/rest/v1/', '');
+          const corpo = tabela === 'parlamentar' ? [parlamentarValido] : [linhaInvalida];
+          return new Response(JSON.stringify(corpo), { status: 200 });
+        }) as typeof fetch;
+
+        await expect(criarFonteDoSupabase(config, { fetch: fetchMock }).listarVotacoes()).rejects.toThrow(
+          new RegExp(`votacao\\[0\\] fora do formato — ${campo}:`),
+        );
+      }
+    }
   });
 });
 

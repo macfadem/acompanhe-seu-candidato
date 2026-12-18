@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { casa, data, RE_DATA, RE_UF, resultado, uf } from './arquivo-coleta.js';
 import {
+  CASAS,
   CATEGORIAS_VOTO,
   type Casa,
   type CategoriaVoto,
   type Coleta,
   type Parlamentar,
+  RESULTADOS,
   type Resultado,
   type Votacao,
   type Voto,
@@ -164,6 +166,8 @@ export function votoDaLinha(l: LinhaVoto): Voto {
   };
 }
 
+const CASAS_SET: ReadonlySet<string> = new Set(CASAS);
+const RESULTADOS_SET: ReadonlySet<string> = new Set(RESULTADOS);
 const CATEGORIAS_VOTO_SET: ReadonlySet<string> = new Set(CATEGORIAS_VOTO);
 
 function ehRegistro(valor: unknown): valor is Record<string, unknown> {
@@ -205,11 +209,12 @@ export function parlamentaresDasLinhas(linhas: readonly unknown[]): Parlamentar[
     if (typeof id !== 'string' || id.length === 0) return null;
 
     const casaValor = item.casa;
-    if (casaValor !== 'camara' && casaValor !== 'senado') return null;
+    if (typeof casaValor !== 'string' || !CASAS_SET.has(casaValor)) return null;
+    const casaTipada = casaValor as Casa;
 
     const idCasa = item.id_casa;
     if (typeof idCasa !== 'string' || idCasa.length === 0) return null;
-    if (!idCorrespondeACasa(id, casaValor, idCasa)) return null;
+    if (!idCorrespondeACasa(id, casaTipada, idCasa)) return null;
 
     const nome = item.nome;
     if (typeof nome !== 'string' || nome.length === 0) return null;
@@ -225,7 +230,7 @@ export function parlamentaresDasLinhas(linhas: readonly unknown[]): Parlamentar[
 
     saida[i] = {
       id,
-      casa: casaValor,
+      casa: casaTipada,
       idCasa,
       nome,
       partido,
@@ -254,11 +259,12 @@ export function votacoesDasLinhas(linhas: readonly unknown[], opcoes?: OpcoesVal
     if (typeof id !== 'string' || id.length === 0) return null;
 
     const casaValor = item.casa;
-    if (casaValor !== 'camara' && casaValor !== 'senado') return null;
+    if (typeof casaValor !== 'string' || !CASAS_SET.has(casaValor)) return null;
+    const casaTipada = casaValor as Casa;
 
     const idCasa = item.id_casa;
     if (typeof idCasa !== 'string' || idCasa.length === 0) return null;
-    if (!idCorrespondeACasa(id, casaValor, idCasa)) return null;
+    if (!idCorrespondeACasa(id, casaTipada, idCasa)) return null;
 
     const dataValor = item.data;
     if (typeof dataValor !== 'string' || !RE_DATA.test(dataValor)) return null;
@@ -273,7 +279,7 @@ export function votacoesDasLinhas(linhas: readonly unknown[], opcoes?: OpcoesVal
     if (typeof descricao !== 'string') return null;
 
     const resultadoValor = item.resultado;
-    if (resultadoValor !== 'aprovada' && resultadoValor !== 'rejeitada' && resultadoValor !== 'indefinido') return null;
+    if (typeof resultadoValor !== 'string' || !RESULTADOS_SET.has(resultadoValor)) return null;
 
     const secreta = item.secreta;
     if (typeof secreta !== 'boolean') return null;
@@ -322,7 +328,7 @@ export function votacoesDasLinhas(linhas: readonly unknown[], opcoes?: OpcoesVal
 
     saida[i] = {
       id,
-      casa: casaValor,
+      casa: casaTipada,
       idCasa,
       data: dataValor,
       dataHora,
@@ -399,6 +405,55 @@ export function votosDasLinhas(linhas: readonly unknown[]): Voto[] | null {
   }
   return saida;
 }
+
+// Garante, na compilação, que os validadores rápidos cobrem todas as colunas e retornam o mesmo tipo dos esquemas Zod.
+type Confere<T extends true> = T;
+type TiposIguais<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+type ColunasValidadasParlamentar = 'id' | 'casa' | 'id_casa' | 'nome' | 'partido' | 'uf' | 'referencia_data';
+type ColunasValidadasVotacao =
+  | 'id'
+  | 'casa'
+  | 'id_casa'
+  | 'data'
+  | 'data_hora'
+  | 'orgao'
+  | 'descricao'
+  | 'resultado'
+  | 'secreta'
+  | 'nominal'
+  | 'proposicao_sigla'
+  | 'proposicao_numero'
+  | 'proposicao_ano'
+  | 'proposicao_ementa'
+  | 'proposicao_id_casa'
+  | 'proposicao_url'
+  | 'placar_sim'
+  | 'placar_nao'
+  | 'placar_abstencao'
+  | 'url_fonte'
+  | 'url_api';
+type ColunasValidadasVoto =
+  | 'votacao_id'
+  | 'parlamentar_id'
+  | 'categoria'
+  | 'valor_original'
+  | 'motivo'
+  | 'partido'
+  | 'uf';
+
+export type _ColunasParlamentar = Confere<TiposIguais<keyof LinhaParlamentar, ColunasValidadasParlamentar>>;
+export type _ColunasVotacao = Confere<TiposIguais<keyof LinhaVotacao, ColunasValidadasVotacao>>;
+export type _ColunasVoto = Confere<TiposIguais<keyof LinhaVoto, ColunasValidadasVoto>>;
+export type _RetornoParlamentares = Confere<
+  TiposIguais<ReturnType<typeof parlamentaresDasLinhas>, Array<ReturnType<typeof parlamentarDaLinha>> | null>
+>;
+export type _RetornoVotacoes = Confere<
+  TiposIguais<ReturnType<typeof votacoesDasLinhas>, Array<ReturnType<typeof votacaoDaLinha>> | null>
+>;
+export type _RetornoVotos = Confere<
+  TiposIguais<ReturnType<typeof votosDasLinhas>, Array<ReturnType<typeof votoDaLinha>> | null>
+>;
 
 /** Linhas no formato das tabelas de supabase/migrations (snake_case). */
 export interface LinhasBanco {

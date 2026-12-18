@@ -1,22 +1,48 @@
 import Link from 'next/link';
 import { ROTULO_CASA } from '@/apresentacao/rotulos';
-import { OUTROS_ASSUNTOS, TEMAS, temFiltro, type FiltrosDoCongresso } from '@/apresentacao/votacoes';
+import {
+  MINIMO_DA_BUSCA_DE_VOTACOES,
+  OUTROS_ASSUNTOS,
+  TEMAS,
+  temFiltro,
+  type FiltrosDoCongresso,
+} from '@/apresentacao/votacoes';
+
+interface Props {
+  filtros: FiltrosDoCongresso;
+  erroBusca?: string;
+}
 
 /** Formulário GET: funciona sem JavaScript e o endereço guarda os filtros (dá para compartilhar). */
-export function FiltrosDeVotacoes({ filtros }: { filtros: FiltrosDoCongresso }) {
+export function FiltrosDeVotacoes({ filtros, erroBusca }: Props) {
+  const idDica = 'filtro-busca-dica';
+  const idErro = 'filtro-busca-erro';
+  const descritoPor = erroBusca ? `${idErro} ${idDica}` : idDica;
+
   return (
-    <form className="filtros-votacoes" method="get" action="/congresso" role="search" aria-label="Filtrar votações">
-      <p className="campo campo-largo">
+    <form className="filtros-votacoes" method="get" action="/congresso" role="search" aria-label="Filtrar votações" noValidate>
+      <div className="campo campo-largo">
         <label htmlFor="filtro-busca">Buscar</label>
         <input
           id="filtro-busca"
           type="search"
           name="q"
           defaultValue={filtros.busca}
+          minLength={MINIMO_DA_BUSCA_DE_VOTACOES}
           maxLength={80}
           placeholder="Ex.: PL 2338 ou escola"
+          aria-describedby={descritoPor}
+          aria-invalid={erroBusca ? true : undefined}
         />
-      </p>
+        <p id={idDica} className="busca-dica">
+          Digite pelo menos {MINIMO_DA_BUSCA_DE_VOTACOES} letras ou números para buscar.
+        </p>
+        {erroBusca ? (
+          <p id={idErro} className="busca-erro" role="alert">
+            <strong>Erro:</strong> {erroBusca}
+          </p>
+        ) : null}
+      </div>
       <p className="campo">
         <label htmlFor="filtro-casa">Casa</label>
         <select id="filtro-casa" name="casa" defaultValue={filtros.casa ?? ''}>
@@ -48,7 +74,7 @@ export function FiltrosDeVotacoes({ filtros }: { filtros: FiltrosDoCongresso }) 
         <button type="submit" className="botao">
           Filtrar
         </button>
-        {temFiltro(filtros) ? <Link href="/congresso">Limpar filtros</Link> : null}
+        {temFiltro(filtros) || filtros.busca !== '' ? <Link href="/congresso">Limpar filtros</Link> : null}
       </p>
     </form>
   );

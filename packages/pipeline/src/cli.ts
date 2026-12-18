@@ -9,10 +9,12 @@ import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { ArquivoColetaCompleto, conferirReferencias } from './arquivo-coleta.js';
 import { coletar } from './coleta.js';
 import { hojeEmBrasilia, somarDias, validarData } from './datas.js';
 import { anotacoesGithub, detalhesAvisos, resumoMarkdown, resumoTexto } from './relatorio.js';
 import type { Casa } from './tipos.js';
+import { validar } from './validar.js';
 
 const AJUDA = `Uso: npm run votacoes -- [opções]
 
@@ -87,9 +89,13 @@ export async function executarCli(argv: readonly string[] = process.argv.slice(2
   stdout(`Coletando ${casas.join(' e ')} de ${de} a ${ate}…`);
   const coleta = await coletarDados({ de, ate, casas, concorrencia });
 
-  await mkdir(values.saida, { recursive: true });
   const arquivo = path.join(values.saida, `votacoes_${de}_${ate}.json`);
   const conteudo = { geradoEm: agora().toISOString(), intervalo: { de, ate }, casas, fontes: FONTES, ...coleta };
+  validar(ArquivoColetaCompleto, conteudo, arquivo);
+  const problemas = conferirReferencias(conteudo);
+  if (problemas.length > 0) throw new Error(`${arquivo}: referências inválidas\n- ${problemas.join('\n- ')}`);
+
+  await mkdir(values.saida, { recursive: true });
   await writeFile(arquivo, `${JSON.stringify(conteudo, null, 2)}\n`, 'utf8');
   stdout(`${resumoTexto(coleta)}\nGravado em ${arquivo}`);
   if (coleta.avisos.length > 0) stdout(`\nAvisos para revisar:\n${detalhesAvisos(coleta.avisos)}`);

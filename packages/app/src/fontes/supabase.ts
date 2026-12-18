@@ -14,6 +14,7 @@ import {
   LinhaParlamentar,
   LinhaVotacao,
   LinhaVoto,
+  type OpcoesValidacaoVotacao,
   parlamentarDaLinha,
   parlamentaresDasLinhas,
   votacaoDaLinha,
@@ -49,6 +50,20 @@ export interface ConfiguracaoDoSupabase {
 }
 
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Reconhece o erro esperado do Next.js quando `after()` é chamado fora de um escopo de requisição
+ * (por exemplo, em testes unitários ou scripts fora do servidor HTTP).
+ */
+export function ehErroForaDeEscopoDeRequisicao(erro: unknown): boolean {
+  const mensagem = erro instanceof Error ? erro.message : typeof erro === 'string' ? erro : '';
+  const normalizada = mensagem.toLowerCase();
+  return (
+    normalizada.includes('outside a request scope') ||
+    normalizada.includes('outside request scope') ||
+    normalizada.includes('next-dynamic-api-wrong-context')
+  );
+}
 
 /** O papel que um JWT legado declara (`anon`, `service_role`…); null se não for um JWT legível. */
 function papelDoJwt(chave: string): string | null {
@@ -93,10 +108,12 @@ export function configuracaoDoSupabase(ambiente: Ambiente): ConfiguracaoDoSupaba
 
 // Linhas das tabelas (supabase/migrations) ---------------------------------------------------
 
-const linhaVotacao = LinhaVotacao.safeExtend({
+export const linhaVotacao = LinhaVotacao.safeExtend({
   proposicao_url: link.nullable(),
   url_fonte: link,
 });
+
+export const opcoesValidacaoVotacao: OpcoesValidacaoVotacao = { validarLink: ehLinkHttp };
 
 const linhasParlamentar = z.array(LinhaParlamentar);
 const linhasVotacao = z.array(linhaVotacao);
@@ -237,7 +254,10 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       if (agendarEmSegundoPlano) {
         try {
           agendarEmSegundoPlano(() => tarefa);
-        } catch {
+        } catch (erro) {
+          if (!ehErroForaDeEscopoDeRequisicao(erro)) {
+            console.error('Supabase: falha inesperada ao agendar atualização em segundo plano:', erro);
+          }
           // Fora de um escopo de requisição (ex.: testes ou scripts), a atualização segue em memória.
         }
       }
@@ -279,7 +299,7 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   const cacheVotacoes = criarCacheSwr<CacheVotacoes>(async (anterior) => {
     const brutosV = await lerTabela('votacao', '', 'id');
     const votacoes =
-      votacoesDasLinhas(brutosV, { validarLink: ehLinkHttp }) ??
+      votacoesDasLinhas(brutosV, opcoesValidacaoVotacao) ??
       lerLinhas(linhasVotacao, 'votacao', brutosV).map(votacaoDaLinha);
     const coleta: ColetaLida = {
       parlamentares: [],
