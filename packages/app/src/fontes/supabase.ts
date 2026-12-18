@@ -28,7 +28,12 @@ import {
   type Resultado,
 } from '@acompanhe/pipeline/tipos';
 import { z } from 'zod';
-import { compararMaisRecentePrimeiro, criarFonteDaColeta, type CacheDerivadoDeVotacoes } from './coleta';
+import {
+  compararMaisRecentePrimeiro,
+  compararVotacoes,
+  criarFonteDaColeta,
+  type CacheDerivadoDeVotacoes,
+} from './coleta';
 import { ehLinkHttp, link, type ColetaLida } from './formato';
 import type {
   DetalheDaVotacao,
@@ -461,6 +466,7 @@ export interface OpcoesDoSupabase {
 }
 
 const LIMITE_DE_PAGINAS = 1000;
+const ordemDaCasa = { camara: 0, senado: 1 } as const;
 const MAX_ENTRADAS_DE_VOTOS_PADRAO = 256;
 
 function conferirLimite(limite: number): void {
@@ -531,54 +537,6 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
     return r.data;
   };
 
-  interface Carregado {
-    fonte: FonteDeDados;
-    cacheDerivado: CacheDerivadoDeVotacoes;
-    votacoes: Map<string, Votacao>;
-    parlamentares: Map<string, Parlamentar>;
-  }
-  let guardado: { quando: number; dados: Carregado } | undefined;
-  let carregando: Promise<Carregado> | undefined;
-  let falhasConsecutivas = 0;
-  let proximaTentativa = -Infinity;
-
-  async function carregar(): Promise<Carregado> {
-    const [brutosP, brutosV] = await Promise.all([
-      lerTabela('parlamentar', COLUNAS.parlamentar, '', 'id'),
-      lerTabela('votacao', COLUNAS_VOTACAO_SITE, '', 'id'),
-    ]);
-    const coleta: ColetaLida = {
-      parlamentares:
-        parlamentaresDasLinhas(brutosP) ?? lerLinhas(linhasParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha),
-      votacoes:
-        votacoesSiteDasLinhas(brutosV) ?? lerLinhas(linhasVotacaoSite, 'votacao', brutosV).map(votacaoSiteDaLinha),
-      votos: [],
-    };
-    const cacheDerivado: CacheDerivadoDeVotacoes = guardado ? new Map(guardado.dados.cacheDerivado) : new Map();
-    return {
-      fonte: criarFonteDaColeta(coleta, origem, { cacheDerivado }),
-      cacheDerivado,
-      votacoes: new Map(coleta.votacoes.map((v) => [v.id, v])),
-      parlamentares: new Map(coleta.parlamentares.map((p) => [p.id, p])),
-    };
-  }
-
-  function iniciarCarregamento(): Promise<Carregado> {
-    if (carregando) return carregando;
-    const promessa = carregar()
-      .then((novos) => {
-        guardado = { quando: agora(), dados: novos };
-        falhasConsecutivas = 0;
-        proximaTentativa = -Infinity;
-        return novos;
-      })
-      .finally(() => {
-        if (carregando === promessa) carregando = undefined;
-      });
-    carregando = promessa;
-    return promessa;
-  }
-
   function calcularAtrasoDeFalha(falhas: number): number {
     return esperaAposFalha <= 0 ? 0 : Math.min(esperaAposFalha * 2 ** Math.min(falhas - 1, 30), maxEsperaAposFalha);
   }
@@ -595,27 +553,97 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
     }
   }
 
-  function atualizarEmSegundoPlano(): void {
-    const tarefa = iniciarCarregamento()
-      .then(() => undefined)
-      .catch(() => {
-        falhasConsecutivas += 1;
-        proximaTentativa = agora() + calcularAtrasoDeFalha(falhasConsecutivas);
-      });
-    agendarTarefaEmSegundoPlano(tarefa);
+  /**
+   * Cache em memória independente por tabela: no início a frio bloqueia até carregar; depois da
+   * primeira carga, devolve os dados em cache sem bloquear e dispara no máximo uma atualização em
+   * segundo plano (com espera exponencial se o Supabase falhar).
+   */
+  function criarCacheSwr<T>(carregar: (anterior: T | undefined) => Promise<T>): () => Promise<T> {
+    let guardado: { quando: number; dados: T } | undefined;
+    let carregando: Promise<T> | undefined;
+    let falhasConsecutivas = 0;
+    let proximaTentativa = -Infinity;
+
+    function iniciarCarregamento(): Promise<T> {
+      if (carregando) return carregando;
+      const promessa = carregar(guardado?.dados)
+        .then((novos) => {
+          guardado = { quando: agora(), dados: novos };
+          falhasConsecutivas = 0;
+          proximaTentativa = -Infinity;
+          return novos;
+        })
+        .finally(() => {
+          if (carregando === promessa) carregando = undefined;
+        });
+      carregando = promessa;
+      return promessa;
+    }
+
+    function atualizarEmSegundoPlano(): void {
+      const tarefa = iniciarCarregamento()
+        .then(() => undefined)
+        .catch(() => {
+          falhasConsecutivas += 1;
+          proximaTentativa = agora() + calcularAtrasoDeFalha(falhasConsecutivas);
+        });
+      agendarTarefaEmSegundoPlano(tarefa);
+    }
+
+    return async function obter(): Promise<T> {
+      if (!guardado) return await iniciarCarregamento();
+      if (agora() - guardado.quando < validade) return guardado.dados;
+      if (!carregando && agora() >= proximaTentativa) atualizarEmSegundoPlano();
+      return guardado.dados;
+    };
   }
 
-  /**
-   * Dados em memória: no início a frio bloqueia até carregar; depois da primeira carga, devolve os
-   * dados em cache sem bloquear e dispara no máximo uma atualização em segundo plano (com espera
-   * exponencial se o Supabase falhar).
-   */
-  async function dados(): Promise<Carregado> {
-    if (!guardado) return await iniciarCarregamento();
-    if (agora() - guardado.quando < validade) return guardado.dados;
-    if (!carregando && agora() >= proximaTentativa) atualizarEmSegundoPlano();
-    return guardado.dados;
+  interface CacheParlamentares {
+    ordenados: Parlamentar[];
+    porId: Map<string, Parlamentar>;
   }
+
+  interface CacheVotacoes {
+    fonte: FonteDeDados;
+    cacheDerivado: CacheDerivadoDeVotacoes;
+    votacoes: Map<string, Votacao>;
+    nominaisCronologicasPorCasa: Record<Casa, Votacao[]>;
+  }
+
+  const cacheParlamentares = criarCacheSwr<CacheParlamentares>(async () => {
+    const brutosP = await lerTabela('parlamentar', COLUNAS.parlamentar, '', 'id');
+    const parlamentares =
+      parlamentaresDasLinhas(brutosP) ?? lerLinhas(linhasParlamentar, 'parlamentar', brutosP).map(parlamentarDaLinha);
+    const ordenados = [...parlamentares].sort(
+      (a, b) => ordemDaCasa[a.casa] - ordemDaCasa[b.casa] || a.nome.localeCompare(b.nome, 'pt-BR'),
+    );
+    return {
+      ordenados,
+      porId: new Map(parlamentares.map((p) => [p.id, p])),
+    };
+  });
+
+  const cacheVotacoes = criarCacheSwr<CacheVotacoes>(async (anterior) => {
+    const brutosV = await lerTabela('votacao', COLUNAS_VOTACAO_SITE, '', 'id');
+    const votacoes =
+      votacoesSiteDasLinhas(brutosV) ?? lerLinhas(linhasVotacaoSite, 'votacao', brutosV).map(votacaoSiteDaLinha);
+    const coleta: ColetaLida = {
+      parlamentares: [],
+      votacoes,
+      votos: [],
+    };
+    const cacheDerivado: CacheDerivadoDeVotacoes = anterior ? new Map(anterior.cacheDerivado) : new Map();
+    const nominaisCronologicasPorCasa: Record<Casa, Votacao[]> = { camara: [], senado: [] };
+    for (const v of [...votacoes].sort(compararVotacoes).reverse()) {
+      if (v.nominal) nominaisCronologicasPorCasa[v.casa].push(v);
+    }
+    return {
+      fonte: criarFonteDaColeta(coleta, origem, { cacheDerivado }),
+      cacheDerivado,
+      votacoes: new Map(votacoes.map((v) => [v.id, v])),
+      nominaisCronologicasPorCasa,
+    };
+  });
 
   async function votosPorParlamentar(parlamentarId: string): Promise<readonly Voto[]> {
     const brutos = await lerTabela(
@@ -741,19 +769,19 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
   return {
     origem,
     async listarParlamentares() {
-      return (await dados()).fonte.listarParlamentares();
+      return (await cacheParlamentares()).ordenados;
     },
     async buscarParlamentar(casa, idCasa) {
-      return (await dados()).fonte.buscarParlamentar(casa, idCasa);
+      return (await cacheParlamentares()).porId.get(`${casa}:${idCasa}`) ?? null;
     },
     async listarVotacoes(opcoesDaLista) {
-      return (await dados()).fonte.listarVotacoes(opcoesDaLista);
+      return (await cacheVotacoes()).fonte.listarVotacoes(opcoesDaLista);
     },
     async votosDoParlamentar(parlamentarId, { limite = 50 } = {}): Promise<PaginaDeVotos> {
       conferirLimite(limite);
-      const { votacoes } = await dados();
+      const [{ votacoes }, votos] = await Promise.all([cacheVotacoes(), votosDo('parlamentar', parlamentarId)]);
       const itens: VotoNaVotacao[] = [];
-      for (const voto of await votosDo('parlamentar', parlamentarId)) {
+      for (const voto of votos) {
         const votacao = votacoes.get(voto.votacaoId);
         if (votacao) itens.push({ votacao, voto });
       }
@@ -761,31 +789,47 @@ export function criarFonteDoSupabase(config: ConfiguracaoDoSupabase, opcoes: Opc
       return { itens: itens.slice(0, limite), total: itens.length };
     },
     async registrosDoParlamentar(parlamentarId): Promise<RegistroNaVotacao[]> {
-      const { fonte } = await dados();
-      const registros = await fonte.registrosDoParlamentar(parlamentarId);
-      if (registros.length === 0) return [];
-      const porVotacao = new Map((await votosDo('parlamentar', parlamentarId)).map((v) => [v.votacaoId, v]));
-      return registros.map(({ votacao }) => ({ votacao, voto: porVotacao.get(votacao.id) ?? null }));
+      const [parlamentares, votacoes, votos] = await Promise.all([
+        cacheParlamentares(),
+        cacheVotacoes(),
+        votosDo('parlamentar', parlamentarId),
+      ]);
+      const parlamentar = parlamentares.porId.get(parlamentarId);
+      if (!parlamentar) return [];
+      const porVotacao = new Map(votos.map((v) => [v.votacaoId, v]));
+      return votacoes.nominaisCronologicasPorCasa[parlamentar.casa].map((votacao) => ({
+        votacao,
+        voto: porVotacao.get(votacao.id) ?? null,
+      }));
     },
     async registrosResumidosDoParlamentar(parlamentarId): Promise<RegistroResumidoNaVotacao[]> {
-      const { fonte } = await dados();
-      const registros = await fonte.registrosResumidosDoParlamentar(parlamentarId);
-      if (registros.length === 0) return [];
-      const porVotacao = new Map(
-        (await votosDo('parlamentar_resumo', parlamentarId)).map((v) => [v.votacaoId, { categoria: v.categoria }]),
-      );
-      return registros.map(({ votacao }) => ({ votacao, voto: porVotacao.get(votacao.id) ?? null }));
+      const [parlamentares, votacoes, votos] = await Promise.all([
+        cacheParlamentares(),
+        cacheVotacoes(),
+        votosDo('parlamentar_resumo', parlamentarId),
+      ]);
+      const parlamentar = parlamentares.porId.get(parlamentarId);
+      if (!parlamentar) return [];
+      const porVotacao = new Map(votos.map((v) => [v.votacaoId, { categoria: v.categoria }]));
+      return votacoes.nominaisCronologicasPorCasa[parlamentar.casa].map((votacao) => ({
+        votacao,
+        voto: porVotacao.get(votacao.id) ?? null,
+      }));
     },
     async buscarResumoVotacao(casa, idCasa) {
-      return (await dados()).votacoes.get(`${casa}:${idCasa}`) ?? null;
+      return (await cacheVotacoes()).votacoes.get(`${casa}:${idCasa}`) ?? null;
     },
     async buscarVotacao(casa, idCasa): Promise<DetalheDaVotacao | null> {
-      const { fonte, parlamentares } = await dados();
+      const { fonte } = await cacheVotacoes();
       const base = await fonte.buscarVotacao(casa, idCasa);
       if (!base) return null;
       if (!base.votacao.nominal) return base;
+      const [{ porId: parlamentares }, votosBrutos] = await Promise.all([
+        cacheParlamentares(),
+        votosDo('votacao', base.votacao.id),
+      ]);
       const votos: VotoComParlamentar[] = [];
-      for (const voto of await votosDo('votacao', base.votacao.id)) {
+      for (const voto of votosBrutos) {
         const parlamentar = parlamentares.get(voto.parlamentarId);
         if (parlamentar) votos.push({ voto, parlamentar });
       }
