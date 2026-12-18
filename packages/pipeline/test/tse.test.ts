@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { contarEleitos, fonteTse, lerCandidatos, resumoCandidatos, urlDatasetTse } from '../src/tse/candidatos.js';
+import { ArquivoCandidatos, contarEleitos, fonteTse, lerCandidatos, resumoCandidatos, urlDatasetTse } from '../src/tse/candidatos.js';
 import { conferirEleitos, tituloAnotacaoSituacao } from '../src/tse-cli.js';
 import { decodificarLatin1, linhasCsv } from '../src/tse/csv.js';
 import { gravarCandidatos } from '../src/tse/gravar-candidatos.js';
@@ -151,6 +151,26 @@ describe('candidatos do TSE (guiado pelo cabeçalho)', () => {
     ]);
     expect(candidatos).toHaveLength(3);
     expect(candidatos[0]?.situacaoTotalizacao).toBe('NOVA SITUAÇÃO'); // guarda o texto oficial
+  });
+
+  it('rejeita SQ_CANDIDATO com mais de 20 dígitos tanto na leitura do CSV quanto no schema ArquivoCandidatos', () => {
+    const linhas = [...linhasCsv(texto)];
+    const cab = linhas[0]!;
+    const longa = [...linhas[1]!];
+    longa[cab.indexOf('SQ_CANDIDATO')] = '9'.repeat(21);
+    const { candidatos, avisos } = lerCandidatos(serializar([cab, longa]));
+    expect(candidatos).toHaveLength(0);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]?.tipo).toBe('linha_invalida');
+    expect(avisos[0]?.detalhe).toContain('SQ_CANDIDATO');
+
+    const base = lerCandidatos(texto);
+    expect(
+      ArquivoCandidatos.safeParse({
+        ano: 2026,
+        candidatos: [{ ...base.candidatos[0]!, sqCandidato: '9'.repeat(21) }],
+      }).success,
+    ).toBe(false);
   });
 
   it('limita avisos detalhados a 5 por tipo e registra a contagem exata do excedente', () => {

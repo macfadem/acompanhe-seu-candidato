@@ -15,12 +15,14 @@
     }
   },
   "scripts": {
+    "build:deps": "npm run build -w @acompanhe/dominio",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },
   "dependencies": {
+    "@acompanhe/dominio": "*",
     "zod": "^4.6.7"
   },
   "devDependencies": {
