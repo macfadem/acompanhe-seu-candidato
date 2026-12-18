@@ -1,10 +1,10 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ArquivoColetaCompleto } from '@acompanhe/pipeline/arquivo-coleta';
 import { CATEGORIAS_VOTO } from '@acompanhe/pipeline/tipos';
-import { fonteDeDados } from '../src/fontes/escolher';
+import { agendarComAfter, ehErroForaDeEscopoDeRequisicao, fonteDeDados } from '../src/fontes/escolher';
 import { coletaDeExemplo } from '../src/fontes/exemplo';
 import { coleta, parlamentar, votacao, voto } from './apoio';
 
@@ -84,5 +84,73 @@ describe('DADOS_ARQUIVO', () => {
   it('arquivo que não é JSON: o erro diz qual é', () => {
     const caminho = arquivoTemporario('quebrado.json', '{ "parlamentares": [');
     expect(() => fonteDeDados({ DADOS_ARQUIVO: caminho })).toThrow(`DADOS_ARQUIVO: ${caminho} não é um JSON válido`);
+  });
+});
+
+describe('agendarComAfter', () => {
+  it('identifica erros esperados de chamada fora do escopo de requisição', () => {
+    expect(
+      ehErroForaDeEscopoDeRequisicao(
+        new Error(
+          '`after` was called outside a request scope. Read more: https://nextjs.org/docs/messages/next-dynamic-api-wrong-context',
+        ),
+      ),
+    ).toBe(true);
+    expect(ehErroForaDeEscopoDeRequisicao(new Error('outside request scope'))).toBe(true);
+    expect(ehErroForaDeEscopoDeRequisicao(new Error('https://nextjs.org/docs/messages/next-dynamic-api-wrong-context'))).toBe(
+      true,
+    );
+    expect(ehErroForaDeEscopoDeRequisicao(new Error('falha inesperada no agendador'))).toBe(false);
+    expect(ehErroForaDeEscopoDeRequisicao(null)).toBe(false);
+  });
+
+  it('chama next/server after() fora de requisição sem lançar erro nem registrar em console.error', () => {
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(() => agendarComAfter(async () => {})).not.toThrow();
+      expect(erroConsole).not.toHaveBeenCalled();
+    } finally {
+      erroConsole.mockRestore();
+    }
+  });
+
+  it('executa callback válido de after() sem registrar em console.error', async () => {
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let executou = false;
+    const pendentes: Array<Promise<void>> = [];
+    try {
+      agendarComAfter(
+        async () => {
+          executou = true;
+        },
+        (tarefa) => {
+          pendentes.push(tarefa());
+        },
+      );
+      await Promise.all(pendentes);
+      expect(executou).toBe(true);
+      expect(erroConsole).not.toHaveBeenCalled();
+    } finally {
+      erroConsole.mockRestore();
+    }
+  });
+
+  it('registra erro inesperado do agendador em console.error sem lançar exceção', () => {
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const falha = new Error('falha interna inesperada');
+    try {
+      expect(() =>
+        agendarComAfter(
+          async () => {},
+          () => {
+            throw falha;
+          },
+        ),
+      ).not.toThrow();
+      expect(erroConsole).toHaveBeenCalledTimes(1);
+      expect(erroConsole.mock.calls[0]?.[1]).toBe(falha);
+    } finally {
+      erroConsole.mockRestore();
+    }
   });
 });

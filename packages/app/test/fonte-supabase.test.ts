@@ -358,24 +358,58 @@ describe('fonte do Supabase: memória e falhas', () => {
     }
   });
 
-  it('continua atualizando em memória se agendarEmSegundoPlano lançar erro fora de requisição', async () => {
-    const rede = postgrestDeMentira();
-    let agora = 0;
-    const fonte = criarFonteDoSupabase(config, {
-      fetch: rede.fetch,
-      agora: () => agora,
-      validadeEmMs: 1000,
-      agendarEmSegundoPlano: () => {
-        throw new Error('outside request scope');
-      },
-    });
+  it('continua atualizando em memória se agendarEmSegundoPlano lançar erro fora de requisição sem registrar console.error', async () => {
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const rede = postgrestDeMentira();
+      let agora = 0;
+      const fonte = criarFonteDoSupabase(config, {
+        fetch: rede.fetch,
+        agora: () => agora,
+        validadeEmMs: 1000,
+        agendarEmSegundoPlano: () => {
+          throw new Error('outside request scope');
+        },
+      });
 
-    const antes = await fonte.listarParlamentares();
-    const primeiros = rede.pedidos.length;
-    agora = 1001;
-    expect(await fonte.listarParlamentares()).toEqual(antes);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(rede.pedidos.length).toBe(primeiros * 2);
+      const antes = await fonte.listarParlamentares();
+      const primeiros = rede.pedidos.length;
+      agora = 1001;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(rede.pedidos.length).toBe(primeiros * 2);
+      expect(erroConsole).not.toHaveBeenCalled();
+    } finally {
+      erroConsole.mockRestore();
+    }
+  });
+
+  it('registra console.error quando agendarEmSegundoPlano lança erro inesperado e mantém a atualização em memória', async () => {
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const falha = new Error('agendador indisponível');
+    try {
+      const rede = postgrestDeMentira();
+      let agora = 0;
+      const fonte = criarFonteDoSupabase(config, {
+        fetch: rede.fetch,
+        agora: () => agora,
+        validadeEmMs: 1000,
+        agendarEmSegundoPlano: () => {
+          throw falha;
+        },
+      });
+
+      const antes = await fonte.listarParlamentares();
+      const primeiros = rede.pedidos.length;
+      agora = 1001;
+      expect(await fonte.listarParlamentares()).toEqual(antes);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(rede.pedidos.length).toBe(primeiros * 2);
+      expect(erroConsole).toHaveBeenCalledTimes(1);
+      expect(erroConsole.mock.calls[0]?.[1]).toBe(falha);
+    } finally {
+      erroConsole.mockRestore();
+    }
   });
 
   it('se a atualização falha, segue com os dados que já tinha', async () => {
