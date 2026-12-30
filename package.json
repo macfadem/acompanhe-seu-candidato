@@ -29,6 +29,6 @@
     "site:smoke": "npm run smoke -w @acompanhe/app"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11"
+    "@biomejs/biome": "^2.6.12"
   }
 }
